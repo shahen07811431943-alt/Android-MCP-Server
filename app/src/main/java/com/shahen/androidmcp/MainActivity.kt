@@ -53,6 +53,15 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun startServiceForSavedFixedTunnel(context: Context, prefs: android.content.SharedPreferences) {
+    prefs.edit().putString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_NAMED).apply()
+    val server = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
+    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(server) else context.startService(server)
+    val tunnel = Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_START_NAMED)
+    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(tunnel) else context.startService(tunnel)
+}
+
+@Composable
 private fun Dashboard() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(ServerService.PREFS, Context.MODE_PRIVATE) }
@@ -66,12 +75,18 @@ private fun Dashboard() {
     var showToken by remember { mutableStateOf(false) }
     var fixedHostname by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, "") ?: "") }
     var cloudflareTunnelToken by remember { mutableStateOf(TunnelTokenStore(context).get()) }
-    var connectionMode by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_QUICK) ?: CloudflareTunnelService.MODE_QUICK) }
+    var connectionMode by remember { mutableStateOf(CloudflareTunnelService.MODE_NAMED) }
     var running by remember { mutableStateOf(prefs.getBoolean(ServerService.KEY_RUNNING, false)) }
     var error by remember { mutableStateOf(prefs.getString(ServerService.KEY_ERROR, "") ?: "") }
     var message by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
+        val savedHost = prefs.getString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, "").orEmpty()
+        val savedTunnelToken = TunnelTokenStore(context).get()
+        if (savedHost.isNotBlank() && savedTunnelToken.isNotBlank() &&
+            !prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_ACTIVE, false)) {
+            startServiceForSavedFixedTunnel(context, prefs)
+        }
         while (true) {
             running = prefs.getBoolean(ServerService.KEY_RUNNING, false)
             error = prefs.getString(ServerService.KEY_ERROR, "") ?: ""
@@ -94,15 +109,6 @@ private fun Dashboard() {
         prefs.edit().putInt(ServerService.KEY_PORT, 8765).apply()
         val intent = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-    }
-
-    fun startAutomaticConnection() {
-        startServer()
-        connectionMode = CloudflareTunnelService.MODE_QUICK
-        val intent = Intent(context, CloudflareTunnelService::class.java)
-            .setAction(CloudflareTunnelService.ACTION_START_QUICK)
-        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-        message = "جارٍ تشغيل Quick Tunnel؛ عنوانه مؤقت وقد يتغير"
     }
 
     fun saveAndStartFixedTunnel() {
@@ -138,7 +144,7 @@ private fun Dashboard() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Android MCP Server", style = MaterialTheme.typography.headlineMedium)
-        Text("خادم MCP واتصال HTTPS تلقائي")
+        Text("خادم MCP بعنوان نطاق ثابت")
 
         Card(colors = CardDefaults.cardColors(containerColor = if (running) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -148,16 +154,8 @@ private fun Dashboard() {
             }
         }
 
-        Text("نوع الاتصال", style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { connectionMode = CloudflareTunnelService.MODE_QUICK }) {
-                Text(if (connectionMode == CloudflareTunnelService.MODE_QUICK) "✓ مؤقت" else "مؤقت")
-            }
-            TextButton(onClick = { connectionMode = CloudflareTunnelService.MODE_NAMED }) {
-                Text(if (connectionMode == CloudflareTunnelService.MODE_NAMED) "✓ ثابت" else "ثابت")
-            }
-        }
-        if (connectionMode == CloudflareTunnelService.MODE_NAMED) {
+        Text("العنوان الثابت فقط", style = MaterialTheme.typography.titleMedium)
+        run {
             Text("إعداد النطاق الثابت", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 value = fixedHostname, onValueChange = { fixedHostname = it }, singleLine = true,
@@ -171,7 +169,7 @@ private fun Dashboard() {
             )
             Text("أنشئ Named Tunnel في حساب Cloudflare، واربط Public Hostname بالنطاق أعلاه وبالخدمة http://localhost:8765، ثم الصق رمز النفق هنا. يحتفظ التطبيق بالرمز مشفراً على الهاتف.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { saveAndStartFixedTunnel() }, modifier = Modifier.fillMaxWidth()) {
-                Text("حفظ وتشغيل العنوان الثابت")
+                Text("حفظ النطاق والاتصال به دائماً")
             }
         }
         Text("عنوان الاتصال العام", style = MaterialTheme.typography.titleMedium)
@@ -183,14 +181,6 @@ private fun Dashboard() {
             }
         } else {
             Text("سيظهر العنوان هنا تلقائياً بعد نجاح إنشاء النفق.")
-        }
-
-        if (connectionMode == CloudflareTunnelService.MODE_QUICK) {
-            Button(
-                onClick = { startAutomaticConnection() },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !tunnelActive
-            ) { Text(if (publicUrl.isBlank()) "إنشاء اتصال وعنوان تلقائياً" else "إنشاء عنوان مؤقت جديد") }
         }
 
         Button(
@@ -211,7 +201,8 @@ private fun Dashboard() {
             }
         }
 
-        Text("رمز المصادقة", style = MaterialTheme.typography.titleMedium)
+        Text("رمز مصادقة MCP", style = MaterialTheme.typography.titleMedium)
+        Text("هذا رمز حماية مستقل عن عنوان النطاق ورمز Cloudflare. Claude يحتاج العنوان الثابت مع هذا الرمز في ترويسة Authorization: Bearer. يمكنك إبقاؤه كما هو أو تغييره من زر تغيير الرمز؛ عند تغييره يجب تحديث الرمز في إعداد Claude أيضاً.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
             value = token, onValueChange = {}, readOnly = true, singleLine = true,
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
@@ -258,7 +249,7 @@ private fun Dashboard() {
         Text("• app_info — معلومات إصدار تطبيق MCP")
         Text("• list_app_files — قائمة ملفات التطبيق الخاصة فقط")
         Text(
-            "مهم: Quick Tunnel مؤقت. للحصول على عنوان ثابت اختر وضع ثابت، وأدخل النطاق ورمز Named Tunnel اللذين أعددتهما في Cloudflare. التطبيق يعيد المحاولة تلقائياً عند الانقطاع، لكن الهاتف والإنترنت يجب أن يبقيا متاحين.",
+            "العنوان هنا لا يُنشأ عشوائياً. أدخل نطاقاً تملكه أو نطاقاً تملك صلاحية DNS عليه، وأكمل ربطه بـ Cloudflare Named Tunnel. سيعيد التطبيق استخدام النطاق نفسه عند كل تشغيل؛ تغيير النطاق يتم من هذه الخانة فقط.",
             style = MaterialTheme.typography.bodySmall
         )
     }
