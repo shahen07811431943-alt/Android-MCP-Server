@@ -60,6 +60,11 @@ private fun Dashboard() {
     val prefs = remember { context.getSharedPreferences(ServerService.PREFS, Context.MODE_PRIVATE) }
     val tokenStore = remember { TokenStore(context) }
     var token by remember { mutableStateOf(tokenStore.getOrCreate()) }
+    val tunnelTokenStore = remember { TunnelTokenStore(context) }
+    var tunnelToken by remember { mutableStateOf(tunnelTokenStore.get()) }
+    var publicHost by remember { mutableStateOf(prefs.getString("public_hostname", "") ?: "") }
+    var tunnelRunning by remember { mutableStateOf(prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)) }
+    var tunnelError by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: "") }
     var showToken by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(prefs.getBoolean(ServerService.KEY_RUNNING, false)) }
     var error by remember { mutableStateOf(prefs.getString(ServerService.KEY_ERROR, "") ?: "") }
@@ -71,7 +76,8 @@ private fun Dashboard() {
         while (true) {
             running = prefs.getBoolean(ServerService.KEY_RUNNING, false)
             error = prefs.getString(ServerService.KEY_ERROR, "") ?: ""
-            currentIp = localIpv4()
+            tunnelRunning = prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
+            tunnelError = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: ""
             delay(1000)
         }
     }
@@ -108,18 +114,50 @@ private fun Dashboard() {
             }
         }
 
-        Text("عنوان الاتصال", style = MaterialTheme.typography.titleMedium)
-        Text("عنوان الشبكة: $currentIp", fontFamily = FontFamily.Monospace)
+        Text("اتصال HTTPS الثابت", style = MaterialTheme.typography.titleMedium)
+        Text(if (tunnelRunning) "● نفق Cloudflare متصل" else "● نفق Cloudflare غير متصل",
+            color = if (tunnelRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         OutlinedTextField(
-            value = portText, onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-            label = { Text("منفذ الخادم") }, singleLine = true, modifier = Modifier.fillMaxWidth()
+            value = publicHost,
+            onValueChange = { publicHost = it.trim().removePrefix("https://").trimEnd('/') },
+            label = { Text("النطاق العام الذي أعددته في Cloudflare") },
+            placeholder = { Text("mcp.example.com") },
+            singleLine = true, modifier = Modifier.fillMaxWidth()
         )
-        val endpoint = "http://$currentIp:${portText.ifBlank { "8765" }}/mcp"
-        Text(endpoint, fontFamily = FontFamily.Monospace)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { copy("MCP Server URL", endpoint) }, modifier = Modifier.weight(1f)) { Text("نسخ العنوان") }
-            TextButton(onClick = { portText = "8765"; prefs.edit().putInt(ServerService.KEY_PORT, 8765).apply(); message = "تمت استعادة المنفذ الافتراضي" }) { Text("إعادة ضبط") }
+        val endpoint = if (publicHost.isBlank()) "" else "https://${publicHost}/mcp"
+        if (endpoint.isNotBlank()) Text(endpoint, fontFamily = FontFamily.Monospace)
+        OutlinedTextField(
+            value = tunnelToken,
+            onValueChange = { tunnelToken = it.trim() },
+            label = { Text("رمز Cloudflare Tunnel") },
+            placeholder = { Text("الصق رمز النفق من لوحة Cloudflare") },
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        Text("يُحفظ رمز النفق مشفّراً داخل الهاتف. لا تشاركه مع أي شخص.", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = {
+                if (publicHost.isBlank() || !publicHost.contains(".")) {
+                    message = "أدخل اسم النطاق العام أولاً"
+                } else if (tunnelToken.isBlank()) {
+                    message = "أدخل رمز Cloudflare Tunnel"
+                } else {
+                    tunnelTokenStore.save(tunnelToken)
+                    prefs.edit().putString("public_hostname", publicHost).apply()
+                    val intent = Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_START)
+                    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+                    message = "تم طلب تشغيل نفق Cloudflare"
+                }
+            }, modifier = Modifier.weight(1f), enabled = !tunnelRunning) { Text("تشغيل الاتصال الخارجي") }
+            Button(onClick = {
+                context.startService(Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_STOP))
+                message = "تم طلب إيقاف النفق"
+            }, modifier = Modifier.weight(1f), enabled = tunnelRunning) { Text("إيقاف النفق") }
         }
+        if (tunnelError.isNotBlank()) Text("خطأ النفق: $tunnelError", color = MaterialTheme.colorScheme.error)
+        Button(onClick = {
+            if (endpoint.isBlank()) message = "أدخل النطاق أولاً"
+            else copy("MCP HTTPS URL", endpoint)
+        }, modifier = Modifier.fillMaxWidth(), enabled = endpoint.isNotBlank()) { Text("نسخ عنوان HTTPS الثابت") }
 
         Text("رمز المصادقة (Bearer Token)", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
@@ -156,8 +194,7 @@ private fun Dashboard() {
         Text("الأدوات المتاحة", style = MaterialTheme.typography.titleMedium)
         Text("• device_info — معلومات الهاتف وإصدار Android")
         Text("• list_app_files — قائمة ملفات التطبيق الخاصة فقط")
-        Text("ملاحظة: عنوان IP المحلي يعمل على الشبكة نفسها. للاتصال من خارجها استخدم VPN موثوقاً؛ لا تفتح منفذ الهاتف مباشرة على الإنترنت.")
-        Text("الاتصال الحالي HTTP داخل الشبكة المحلية، لذلك لا تستخدمه على شبكة عامة غير موثوقة.", style = MaterialTheme.typography.bodySmall)
+        Text("ملاحظة: يجب إعداد Public Hostname في Cloudflare ليوجه إلى http://localhost:8765. لا تفتح منفذ الهاتف مباشرة على الإنترنت.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
