@@ -5,10 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 class CloudflareTunnelService : Service() {
@@ -54,6 +57,10 @@ class CloudflareTunnelService : Service() {
             val binary = File(nativeDir, "libcloudflared.so")
             require(binary.exists()) { "محرك النفق غير موجود داخل APK لهذا المعمارية" }
 
+            waitForMcpServer()
+            val dnsServers = activeDnsServers()
+            require(dnsServers.isNotEmpty()) { "لم يتمكن Android من توفير خوادم DNS للشبكة الحالية" }
+
             val command = mutableListOf(binary.absolutePath, "tunnel", "--no-autoupdate",
                 "--edge-ip-version", "4", "--protocol", "http2")
             if (quick) {
@@ -66,6 +73,11 @@ class CloudflareTunnelService : Service() {
 
             val child = ProcessBuilder(command).redirectErrorStream(true).start()
             process = child
+            // The bundled cloudflared binary has /etc/resolv.conf redirected to stdin.
+            // Feed Android's active network DNS configuration before reading its logs.
+            child.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                dnsServers.forEach { dns -> writer.write("nameserver $dns\\n") }
+            }
             child.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     Log.i(TAG, line)
@@ -111,6 +123,31 @@ class CloudflareTunnelService : Service() {
                 stopSelf()
             }
         }
+    }
+
+    private fun waitForMcpServer() {
+        val deadline = System.currentTimeMillis() + 15_000
+        var lastError: Exception? = null
+        while (System.currentTimeMillis() < deadline && !stopping.get()) {
+            try {
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", 8765), 500) }
+                return
+            } catch (e: Exception) {
+                lastError = e
+                Thread.sleep(250)
+            }
+        }
+        if (stopping.get()) throw IllegalStateException("تم إيقاف إنشاء الاتصال")
+        throw IllegalStateException("خادم MCP لم يصبح جاهزاً خلال 15 ثانية", lastError)
+    }
+
+    private fun activeDnsServers(): List<String> {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val network = connectivity.activeNetwork ?: return emptyList()
+        return connectivity.getLinkProperties(network)?.dnsServers
+            ?.mapNotNull { it.hostAddress?.substringBefore("%") }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
     }
 
     private fun notification(text: String): Notification =
