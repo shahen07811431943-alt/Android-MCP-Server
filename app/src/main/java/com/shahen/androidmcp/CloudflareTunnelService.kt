@@ -40,6 +40,8 @@ class CloudflareTunnelService : Service() {
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putBoolean(KEY_TUNNEL_RUNNING, false)
                     .putString(KEY_TUNNEL_ERROR, "").apply()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_START_QUICK, ACTION_START_NAMED -> {
@@ -73,11 +75,11 @@ class CloudflareTunnelService : Service() {
         try {
             val nativeDir = applicationInfo.nativeLibraryDir
             val binary = File(nativeDir, "libcloudflared.so")
-            require(binary.exists()) { "محرك النفق غير موجود داخل APK لهذا المعمارية" }
-            val caBundle = createAndroidCaBundle()
 
             while (!stopping.get()) {
                 try {
+                    require(binary.exists()) { "محرك النفق غير موجود داخل APK لهذا المعمارية" }
+                    val caBundle = createAndroidCaBundle()
                     waitForMcpServer()
                     val dnsServers = activeDnsServers()
                     require(dnsServers.isNotEmpty()) { "لا توجد خوادم DNS للشبكة الحالية" }
