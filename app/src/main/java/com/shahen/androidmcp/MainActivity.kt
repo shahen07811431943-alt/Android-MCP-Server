@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -40,7 +39,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import java.net.NetworkInterface
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,8 +66,6 @@ private fun Dashboard() {
     var showToken by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(prefs.getBoolean(ServerService.KEY_RUNNING, false)) }
     var error by remember { mutableStateOf(prefs.getString(ServerService.KEY_ERROR, "") ?: "") }
-    var portText by remember { mutableStateOf(prefs.getInt(ServerService.KEY_PORT, 8765).toString()) }
-    var currentIp by remember { mutableStateOf(localIpv4()) }
     var message by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
@@ -89,12 +85,7 @@ private fun Dashboard() {
     }
 
     fun startServer() {
-        val port = portText.toIntOrNull()
-        if (port == null || port !in 1024..65535) {
-            message = "أدخل منفذاً صحيحاً بين 1024 و65535"
-            return
-        }
-        prefs.edit().putInt(ServerService.KEY_PORT, port).apply()
+        prefs.edit().putInt(ServerService.KEY_PORT, 8765).apply()
         val intent = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
         message = "تم إرسال طلب تشغيل الخادم"
@@ -131,8 +122,13 @@ private fun Dashboard() {
             onValueChange = { tunnelToken = it.trim() },
             label = { Text("رمز Cloudflare Tunnel") },
             placeholder = { Text("الصق رمز النفق من لوحة Cloudflare") },
-            singleLine = true, modifier = Modifier.fillMaxWidth()
+            singleLine = true,
+            visualTransformation = if (showTunnelToken) VisualTransformation.None else PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
         )
+        TextButton(onClick = { showTunnelToken = !showTunnelToken }) {
+            Text(if (showTunnelToken) "إخفاء رمز النفق" else "إظهار رمز النفق")
+        }
         Text("يُحفظ رمز النفق مشفّراً داخل الهاتف. لا تشاركه مع أي شخص.", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Button(onClick = {
@@ -203,11 +199,3 @@ private fun Dashboard() {
     }
 }
 
-private fun localIpv4(): String {
-    return try {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .flatMap { it.inetAddresses.toList() }
-            .firstOrNull { !it.isLoopbackAddress && it is java.net.Inet4Address }
-            ?.hostAddress ?: "لم يُكتشف"
-    } catch (_: Exception) { "لم يُكتشف" }
-}
