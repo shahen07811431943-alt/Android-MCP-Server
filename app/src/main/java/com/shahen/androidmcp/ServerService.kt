@@ -5,8 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
-import android.os.IBinder
 import android.os.Build
+import android.os.IBinder
 
 class ServerService : Service() {
     private var mcpServer: McpServer? = null
@@ -14,9 +14,7 @@ class ServerService : Service() {
     override fun onCreate() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "MCP Server", NotificationManager.IMPORTANCE_LOW)
-        )
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "MCP Server", NotificationManager.IMPORTANCE_LOW))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -24,34 +22,50 @@ class ServerService : Service() {
             ACTION_STOP -> {
                 mcpServer?.stop()
                 mcpServer = null
+                setState(false, "")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
-            else -> {
-                val notification = if (Build.VERSION.SDK_INT >= 26) {
-                    Notification.Builder(this, CHANNEL_ID)
-                } else {
-                    @Suppress("DEPRECATION")
-                    Notification.Builder(this)
-                }.setContentTitle("Android MCP Server")
-                    .setContentText("Server active on port 8765")
+            ACTION_START, null -> {
+                val notification = Notification.Builder(this, CHANNEL_ID)
+                    .setContentTitle("Android MCP Server")
+                    .setContentText("MCP server is running")
                     .setSmallIcon(android.R.drawable.stat_sys_upload_done)
                     .setOngoing(true)
                     .build()
                 startForeground(NOTIFICATION_ID, notification)
-                if (mcpServer == null) {
-                    val token = TokenStore(this).getOrCreate()
-                    mcpServer = McpServer(this, token).also { it.start() }
+                try {
+                    if (mcpServer == null) {
+                        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                        val port = prefs.getInt(KEY_PORT, 8765)
+                        val token = TokenStore(this).getOrCreate()
+                        mcpServer = McpServer(this, token, port).also { it.start() }
+                    }
+                    setState(true, "")
+                } catch (e: Exception) {
+                    mcpServer?.stop()
+                    mcpServer = null
+                    setState(false, e.message ?: "تعذر تشغيل الخادم")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
             }
         }
         return START_STICKY
     }
 
+    private fun setState(running: Boolean, error: String) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(KEY_RUNNING, running)
+            .putString(KEY_ERROR, error)
+            .apply()
+    }
+
     override fun onDestroy() {
         mcpServer?.stop()
         mcpServer = null
+        setState(false, "")
         super.onDestroy()
     }
 
@@ -60,6 +74,10 @@ class ServerService : Service() {
     companion object {
         const val ACTION_START = "com.shahen.androidmcp.START"
         const val ACTION_STOP = "com.shahen.androidmcp.STOP"
+        const val PREFS = "mcp_server_state"
+        const val KEY_RUNNING = "running"
+        const val KEY_ERROR = "last_error"
+        const val KEY_PORT = "port"
         private const val CHANNEL_ID = "mcp_server_channel"
         private const val NOTIFICATION_ID = 7301
     }
