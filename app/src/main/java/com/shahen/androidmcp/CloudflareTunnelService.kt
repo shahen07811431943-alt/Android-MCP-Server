@@ -31,6 +31,9 @@ class CloudflareTunnelService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopping.set(true)
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_TUNNEL_ACTIVE, false)
+                    .putBoolean(KEY_TUNNEL_RUNNING, false).apply()
                 process?.destroy()
                 process?.destroyForcibly()
                 process = null
@@ -54,7 +57,7 @@ class CloudflareTunnelService : Service() {
             }
             null -> {
                 val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-                val savedMode = prefs.getString(KEY_TUNNEL_MODE, MODE_QUICK) ?: MODE_QUICK
+                val savedMode = prefs.getString(KEY_TUNNEL_MODE, MODE_NAMED) ?: MODE_NAMED
                 if (!workerRunning.compareAndSet(false, true)) return START_STICKY
                 stopping.set(false)
                 prefs.edit().putBoolean(KEY_TUNNEL_ACTIVE, true).apply()
