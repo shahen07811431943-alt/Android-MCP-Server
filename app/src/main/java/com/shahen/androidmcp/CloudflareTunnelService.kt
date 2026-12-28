@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class CloudflareTunnelService : Service() {
     @Volatile private var process: Process? = null
     private val stopping = AtomicBoolean(false)
+    private val workerRunning = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -33,9 +34,9 @@ class CloudflareTunnelService : Service() {
                 process?.destroy()
                 process?.destroyForcibly()
                 process = null
+                workerRunning.set(false)
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putBoolean(KEY_TUNNEL_RUNNING, false)
-                    .putString(KEY_PUBLIC_URL, "")
                     .putString(KEY_TUNNEL_ERROR, "").apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -43,12 +44,14 @@ class CloudflareTunnelService : Service() {
             }
             ACTION_START_QUICK, ACTION_START_NAMED -> {
                 startForeground(NOTIFICATION_ID, notification("جارٍ إنشاء اتصال HTTPS…"))
-                if (process != null) return START_STICKY
+                if (!workerRunning.compareAndSet(false, true)) return START_STICKY
                 stopping.set(false)
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putString(KEY_TUNNEL_ERROR, "")
                     .putString(KEY_TUNNEL_LOG, "بدء تشغيل محرك Cloudflare…").apply()
                 val quick = intent.action == ACTION_START_QUICK
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_TUNNEL_MODE, if (quick) MODE_QUICK else MODE_NAMED).apply()
                 Thread { runTunnel(quick) }.start()
             }
         }
@@ -56,89 +59,105 @@ class CloudflareTunnelService : Service() {
     }
 
     private fun runTunnel(quick: Boolean) {
+        var retrySeconds = 2L
         try {
             val nativeDir = applicationInfo.nativeLibraryDir
             val binary = File(nativeDir, "libcloudflared.so")
             require(binary.exists()) { "محرك النفق غير موجود داخل APK لهذا المعمارية" }
-
-            waitForMcpServer()
-            val dnsServers = activeDnsServers()
-            require(dnsServers.isNotEmpty()) { "لم يتمكن Android من توفير خوادم DNS للشبكة الحالية" }
-
-            val command = mutableListOf(binary.absolutePath, "tunnel", "--no-autoupdate",
-                "--edge-ip-version", "4", "--protocol", "http2")
-            if (quick) {
-                command += listOf("--url", "http://127.0.0.1:8765")
-            } else {
-                val token = TunnelTokenStore(this).get()
-                require(token.isNotBlank()) { "رمز النفق غير محفوظ" }
-                command += listOf("run", "--token", token)
-            }
-
-            // cloudflared is a Go/Linux executable. Go may not discover Android's
-            // system CA store automatically. Export Android system roots as PEM.
-            // TLS verification remains enabled; never use an insecure-skip-verify flag.
             val caBundle = createAndroidCaBundle()
-            val builder = ProcessBuilder(command).redirectErrorStream(true)
-            builder.environment()["SSL_CERT_FILE"] = caBundle.absolutePath
-            builder.environment()["SSL_CERT_DIR"] = ""
-            val child = builder.start()
-            process = child
-            appendTunnelLog("تم تجهيز حزمة شهادات Android الموثوقة؛ حجمها: " + caBundle.length() + " بايت")
-            // The bundled cloudflared binary has /etc/resolv.conf redirected to stdin.
-            // Feed Android's active network DNS configuration before reading its logs.
-            child.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-                dnsServers.forEach { dns -> writer.write("nameserver $dns\n") }
-            }
-            child.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    Log.i(TAG, line)
+
+            while (!stopping.get()) {
+                try {
+                    waitForMcpServer()
+                    val dnsServers = activeDnsServers()
+                    require(dnsServers.isNotEmpty()) { "لا توجد خوادم DNS للشبكة الحالية" }
+
                     val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-                    val previous = prefs.getString(KEY_TUNNEL_LOG, "") ?: ""
-                    prefs.edit().putString(KEY_TUNNEL_LOG, (previous + "\n" + line).takeLast(6000)).apply()
-                    val quickUrl = QUICK_URL.find(line)?.value
-                    if (quick && quickUrl != null) {
-                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putString(KEY_PUBLIC_URL, quickUrl)
-                            .putBoolean(KEY_TUNNEL_RUNNING, true)
-                            .putString(KEY_TUNNEL_ERROR, "").apply()
-                        getSystemService(NotificationManager::class.java).notify(
-                            NOTIFICATION_ID, notification("اتصال HTTPS جاهز")
-                        )
+                    val command = mutableListOf(binary.absolutePath, "tunnel", "--no-autoupdate",
+                        "--edge-ip-version", "4", "--protocol", "http2")
+                    if (quick) {
+                        command += listOf("--url", "http://127.0.0.1:8765")
+                    } else {
+                        val tunnelToken = TunnelTokenStore(this).get()
+                        require(tunnelToken.isNotBlank()) { "أدخل رمز Cloudflare Named Tunnel واحفظه أولاً" }
+                        val hostname = prefs.getString(KEY_FIXED_HOSTNAME, "").orEmpty()
+                            .trim().removePrefix("https://").removeSuffix("/")
+                        require(hostname.contains(".") && !hostname.contains("/")) {
+                            "أدخل اسم النطاق الكامل الذي ربطته في Cloudflare، مثل mcp.example.com"
+                        }
+                        prefs.edit().putString(KEY_PUBLIC_URL, "https://$hostname").apply()
+                        command += listOf("run", "--token", tunnelToken)
                     }
-                    if (line.contains("Registered tunnel connection", ignoreCase = true)) {
-                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putBoolean(KEY_TUNNEL_RUNNING, true).putString(KEY_TUNNEL_ERROR, "").apply()
-                        getSystemService(NotificationManager::class.java).notify(
-                            NOTIFICATION_ID, notification("نفق Cloudflare متصل")
-                        )
-                    } else if (line.contains("error", ignoreCase = true) || line.contains("failed", ignoreCase = true)) {
-                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putString(KEY_TUNNEL_ERROR, line.take(300)).apply()
+
+                    val builder = ProcessBuilder(command).redirectErrorStream(true)
+                    builder.environment()["SSL_CERT_FILE"] = caBundle.absolutePath
+                    builder.environment()["SSL_CERT_DIR"] = ""
+                    val child = builder.start()
+                    process = child
+                    child.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        dnsServers.forEach { dns -> writer.write("nameserver $dns\n") }
                     }
+                    child.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            if (stopping.get()) return@forEach
+                            Log.i(TAG, line)
+                            appendTunnelLog(line)
+                            val quickUrl = QUICK_URL.find(line)?.value
+                            if (quick && quickUrl != null) {
+                                prefs.edit().putString(KEY_PUBLIC_URL, quickUrl).apply()
+                            }
+                            if (line.contains("Registered tunnel connection", ignoreCase = true)) {
+                                prefs.edit().putBoolean(KEY_TUNNEL_RUNNING, true)
+                                    .putString(KEY_TUNNEL_ERROR, "").apply()
+                                getSystemService(NotificationManager::class.java).notify(
+                                    NOTIFICATION_ID, notification("نفق Cloudflare متصل فعلياً")
+                                )
+                                retrySeconds = 2L
+                            } else if (line.contains("error", ignoreCase = true) ||
+                                line.contains("failed", ignoreCase = true)) {
+                                prefs.edit().putBoolean(KEY_TUNNEL_RUNNING, false)
+                                    .putString(KEY_TUNNEL_ERROR, line.take(300)).apply()
+                            }
+                        }
+                    }
+                    val exit = child.waitFor()
+                    process = null
+                    if (!stopping.get()) {
+                        prefs.edit().putBoolean(KEY_TUNNEL_RUNNING, false)
+                            .putString(KEY_TUNNEL_ERROR, "انقطع النفق (رمز الخروج $exit)؛ ستتم إعادة المحاولة تلقائياً").apply()
+                        appendTunnelLog("انتهت جلسة النفق؛ إعادة المحاولة بعد $retrySeconds ثانية")
+                    }
+                } catch (e: Exception) {
+                    val detail = e.javaClass.simpleName + ": " + (e.message ?: "تعذر تشغيل النفق")
+                    appendTunnelLog("تعذر الاتصال: $detail")
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(KEY_TUNNEL_RUNNING, false)
+                        .putString(KEY_TUNNEL_ERROR, detail.take(300)).apply()
+                } finally {
+                    process?.destroy()
+                    process = null
+                }
+
+                if (!stopping.get()) {
+                    getSystemService(NotificationManager::class.java).notify(
+                        NOTIFICATION_ID, notification("الاتصال غير متاح؛ إعادة المحاولة تلقائياً")
+                    )
+                    Thread.sleep(retrySeconds * 1000)
+                    retrySeconds = (retrySeconds * 2).coerceAtMost(30L)
                 }
             }
-            val exit = child.waitFor()
-            if (!stopping.get()) {
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putBoolean(KEY_TUNNEL_RUNNING, false)
-                    .putString(KEY_PUBLIC_URL, "")
-                    .putString(KEY_TUNNEL_ERROR, "انتهى محرك النفق برمز $exit").apply()
-            }
         } catch (e: Exception) {
-            Log.e(TAG, "Tunnel failure", e)
             val detail = e.javaClass.simpleName + ": " + (e.message ?: "تعذر تشغيل النفق")
-            appendTunnelLog("استثناء أثناء تشغيل النفق: " + detail)
+            appendTunnelLog("توقف مشغل النفق: $detail")
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putBoolean(KEY_TUNNEL_RUNNING, false)
-                .putString(KEY_PUBLIC_URL, "")
                 .putString(KEY_TUNNEL_ERROR, detail.take(300)).apply()
         } finally {
+            process?.destroy()
             process = null
-            if (!stopping.get()) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
+            workerRunning.set(false)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
     }
 
@@ -235,6 +254,10 @@ class CloudflareTunnelService : Service() {
         const val KEY_TUNNEL_ERROR = "tunnel_error"
         const val KEY_TUNNEL_LOG = "tunnel_log"
         const val KEY_PUBLIC_URL = "public_url"
+        const val KEY_TUNNEL_MODE = "tunnel_mode"
+        const val KEY_FIXED_HOSTNAME = "fixed_hostname"
+        const val MODE_QUICK = "quick"
+        const val MODE_NAMED = "named"
         private val QUICK_URL = Regex("https://[a-z0-9-]+\\.trycloudflare\\.com", RegexOption.IGNORE_CASE)
         private const val CHANNEL = "mcp_https_tunnel"
         private const val NOTIFICATION_ID = 7302
