@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
@@ -19,6 +20,21 @@ class CloudflareTunnelService : Service() {
     @Volatile private var process: Process? = null
     private val stopping = AtomicBoolean(false)
     private val workerRunning = AtomicBoolean(false)
+    private var cpuWakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireCpuWakeLock() {
+        if (cpuWakeLock?.isHeld == true) return
+        val powerManager = getSystemService(PowerManager::class.java)
+        cpuWakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:McpTunnel").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseCpuWakeLock() {
+        cpuWakeLock?.let { if (it.isHeld) it.release() }
+        cpuWakeLock = null
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -31,6 +47,7 @@ class CloudflareTunnelService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopping.set(true)
+                releaseCpuWakeLock()
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putBoolean(KEY_TUNNEL_ACTIVE, false)
                     .putBoolean(KEY_TUNNEL_RUNNING, false).apply()
@@ -45,6 +62,7 @@ class CloudflareTunnelService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_QUICK, ACTION_START_NAMED -> {
+                acquireCpuWakeLock()
                 startForeground(NOTIFICATION_ID, notification("جارٍ إنشاء اتصال HTTPS…"))
                 if (!workerRunning.compareAndSet(false, true)) return START_STICKY
                 stopping.set(false)
@@ -58,6 +76,7 @@ class CloudflareTunnelService : Service() {
                 Thread { runTunnel(quick) }.start()
             }
             null -> {
+                acquireCpuWakeLock()
                 val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
                 val savedMode = prefs.getString(KEY_TUNNEL_MODE, MODE_QUICK) ?: MODE_QUICK
                 if (!workerRunning.compareAndSet(false, true)) return START_STICKY
@@ -168,6 +187,7 @@ class CloudflareTunnelService : Service() {
             process?.destroy()
             process = null
             workerRunning.set(false)
+            releaseCpuWakeLock()
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_TUNNEL_ACTIVE, false).apply()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -253,6 +273,7 @@ class CloudflareTunnelService : Service() {
         process?.destroy()
         process?.destroyForcibly()
         process = null
+        releaseCpuWakeLock()
         super.onDestroy()
     }
 
