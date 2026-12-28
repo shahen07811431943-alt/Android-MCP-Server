@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import java.io.File
+import java.io.FileOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
@@ -74,8 +75,16 @@ class CloudflareTunnelService : Service() {
                 command += listOf("run", "--token", token)
             }
 
-            val child = ProcessBuilder(command).redirectErrorStream(true).start()
+            // cloudflared is a Go/Linux executable. Go may not discover Android's
+            // system CA store automatically. Export Android system roots as PEM.
+            // TLS verification remains enabled; never use an insecure-skip-verify flag.
+            val caBundle = createAndroidCaBundle()
+            val builder = ProcessBuilder(command).redirectErrorStream(true)
+            builder.environment()["SSL_CERT_FILE"] = caBundle.absolutePath
+            builder.environment()["SSL_CERT_DIR"] = ""
+            val child = builder.start()
             process = child
+            appendTunnelLog("تم تجهيز حزمة شهادات Android الموثوقة؛ حجمها: " + caBundle.length() + " بايت")
             // The bundled cloudflared binary has /etc/resolv.conf redirected to stdin.
             // Feed Android's active network DNS configuration before reading its logs.
             child.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
@@ -118,10 +127,12 @@ class CloudflareTunnelService : Service() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Tunnel failure", e)
+            val detail = e.javaClass.simpleName + ": " + (e.message ?: "تعذر تشغيل النفق")
+            appendTunnelLog("استثناء أثناء تشغيل النفق: " + detail)
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putBoolean(KEY_TUNNEL_RUNNING, false)
                 .putString(KEY_PUBLIC_URL, "")
-                .putString(KEY_TUNNEL_ERROR, e.message ?: "تعذر تشغيل النفق").apply()
+                .putString(KEY_TUNNEL_ERROR, detail.take(300)).apply()
         } finally {
             process = null
             if (!stopping.get()) {
@@ -145,6 +156,50 @@ class CloudflareTunnelService : Service() {
         }
         if (stopping.get()) throw IllegalStateException("تم إيقاف إنشاء الاتصال")
         throw IllegalStateException("خادم MCP لم يصبح جاهزاً خلال 15 ثانية", lastError)
+    }
+
+    private fun createAndroidCaBundle(): File {
+        val candidates = listOf(
+            File("/apex/com.android.conscrypt/cacerts"),
+            File("/system/etc/security/cacerts")
+        )
+        val certFiles = candidates
+            .firstOrNull { it.isDirectory && !it.listFiles().isNullOrEmpty() }
+            ?.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".0") }
+            .orEmpty()
+            .sortedBy { it.name }
+
+        if (certFiles.isEmpty()) {
+            throw IllegalStateException(
+                "لم يتم العثور على شهادات الجذر الموثوقة في مخزن Android (/apex أو /system)"
+            )
+        }
+
+        val bundle = File(cacheDir, "android-system-ca-bundle.pem")
+        FileOutputStream(bundle, false).use { output ->
+            var written = 0
+            certFiles.forEach { cert ->
+                val bytes = cert.readBytes()
+                val text = String(bytes, Charsets.US_ASCII)
+                if (text.contains("-----BEGIN CERTIFICATE-----")) {
+                    output.write(bytes)
+                    output.write('\n'.code)
+                    written++
+                }
+            }
+            if (written == 0) {
+                throw IllegalStateException("ملفات شهادات Android لا تحتوي شهادات PEM صالحة")
+            }
+            appendTunnelLog("عدد شهادات الجذر الموثوقة المتاحة: " + written)
+        }
+        return bundle
+    }
+
+    private fun appendTunnelLog(message: String) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val previous = prefs.getString(KEY_TUNNEL_LOG, "") ?: ""
+        prefs.edit().putString(KEY_TUNNEL_LOG, (previous + "\\n" + message).takeLast(6000)).apply()
     }
 
     private fun activeDnsServers(): List<String> {
