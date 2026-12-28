@@ -41,6 +41,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
+private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,7 +78,7 @@ private fun Dashboard() {
     fun startQuickTunnel() {
         prefs.edit()
             .putString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_QUICK)
-            .putBoolean(KEY_QUICK_AUTOSTART, true)
+            .putBoolean(QUICK_AUTOSTART_PREF, true)
             .putBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
             .putString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "")
             .apply()
@@ -94,7 +96,7 @@ private fun Dashboard() {
     }
 
     LaunchedEffect(Unit) {
-        if (prefs.getBoolean(KEY_QUICK_AUTOSTART, false) &&
+        if (prefs.getBoolean(QUICK_AUTOSTART_PREF, false) &&
             !prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_ACTIVE, false)) {
             startServer()
             val intent = Intent(context, CloudflareTunnelService::class.java)
@@ -195,7 +197,7 @@ private fun Dashboard() {
         }
 
         Button(onClick = {
-            prefs.edit().putBoolean(KEY_QUICK_AUTOSTART, false).apply()
+            prefs.edit().putBoolean(QUICK_AUTOSTART_PREF, false).apply()
             context.startService(Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_STOP))
             message = "تم طلب إيقاف النفق وإلغاء إعادة تشغيله التلقائية"
         }, modifier = Modifier.fillMaxWidth(), enabled = tunnelActive || tunnelRunning) {
@@ -214,6 +216,6 @@ private fun Dashboard() {
     }
     
     companion object {
-        private const val KEY_QUICK_AUTOSTART = "quick_tunnel_auto_start"
+        private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
     }
 }
