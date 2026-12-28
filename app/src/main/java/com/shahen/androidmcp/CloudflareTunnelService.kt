@@ -54,6 +54,14 @@ class CloudflareTunnelService : Service() {
                     .putString(KEY_TUNNEL_MODE, if (quick) MODE_QUICK else MODE_NAMED).apply()
                 Thread { runTunnel(quick) }.start()
             }
+            null -> {
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val savedMode = prefs.getString(KEY_TUNNEL_MODE, MODE_QUICK) ?: MODE_QUICK
+                if (!workerRunning.compareAndSet(false, true)) return START_STICKY
+                stopping.set(false)
+                startForeground(NOTIFICATION_ID, notification("استعادة اتصال Cloudflare…"))
+                Thread { runTunnel(savedMode != MODE_NAMED) }.start()
+            }
         }
         return START_STICKY
     }
