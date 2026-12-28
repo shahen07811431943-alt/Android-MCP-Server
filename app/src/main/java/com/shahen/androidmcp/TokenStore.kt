@@ -22,10 +22,20 @@ class TokenStore(context: Context) {
         if (encrypted != null && iv != null) {
             runCatching { decrypt(encrypted, iv) }.getOrNull()?.let { return it }
         }
+        return createAndStore()
+    }
+
+    @Synchronized
+    fun rotate(): String {
+        prefs.edit().remove("token").remove("iv").commit()
+        return createAndStore()
+    }
+
+    private fun createAndStore(): String {
         val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val token = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         val (cipherText, nonce) = encrypt(token)
-        prefs.edit().putString("token", cipherText).putString("iv", nonce).apply()
+        prefs.edit().putString("token", cipherText).putString("iv", nonce).commit()
         return token
     }
 
@@ -33,13 +43,11 @@ class TokenStore(context: Context) {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true)
-                .build()
-        )
+        generator.init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            .build())
         return generator.generateKey()
     }
 
@@ -47,17 +55,12 @@ class TokenStore(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(encrypted, Base64.NO_WRAP) to
-            Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        return Base64.encodeToString(encrypted, Base64.NO_WRAP) to Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
     }
 
     private fun decrypt(value: String, nonce: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            key(),
-            GCMParameterSpec(128, Base64.decode(nonce, Base64.NO_WRAP))
-        )
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(nonce, Base64.NO_WRAP)))
         return cipher.doFinal(Base64.decode(value, Base64.NO_WRAP)).toString(Charsets.UTF_8)
     }
 }
