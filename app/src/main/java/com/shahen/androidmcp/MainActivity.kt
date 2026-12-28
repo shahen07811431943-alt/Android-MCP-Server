@@ -97,7 +97,7 @@ private fun Dashboard() {
     }
 
     LaunchedEffect(Unit) {
-        if (prefs.getBoolean(QUICK_AUTOSTART_PREF, false) &&
+        if (prefs.getBoolean(QUICK_AUTOSTART_PREF, true) &&
             !prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_ACTIVE, false)) {
             startServer()
             val intent = Intent(context, CloudflareTunnelService::class.java)
