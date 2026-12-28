@@ -47,7 +47,7 @@ jobs:
           from pathlib import Path
           p = Path("/tmp/cloudflared-linux-arm64")
           data = p.read_bytes()
-          if data[:4] != b"\\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
+          if data[:4] != b"\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
               raise SystemExit("Downloaded cloudflared asset is not ELF64 AArch64")
           old = b"/etc/resolv.conf"
           new = b"//proc/self/fd/0"
@@ -68,7 +68,7 @@ jobs:
           import struct
           from pathlib import Path
           data = Path("app/src/main/jniLibs/arm64-v8a/libcloudflared.so").read_bytes()
-          if data[:4] != b"\\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
+          if data[:4] != b"\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
               raise SystemExit("Cloudflare engine is not a 64-bit AArch64 ELF")
           print("Verified Cloudflare engine: ELF64 AArch64")
           PY
