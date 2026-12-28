@@ -60,6 +60,7 @@ private fun Dashboard() {
     var token by remember { mutableStateOf(tokenStore.getOrCreate()) }
     var publicUrl by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: "") }
     var tunnelRunning by remember { mutableStateOf(prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)) }
+    var tunnelActive by remember { mutableStateOf(prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_ACTIVE, false)) }
     var tunnelError by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: "") }
     var tunnelLog by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: "") }
     var showToken by remember { mutableStateOf(false) }
@@ -75,6 +76,7 @@ private fun Dashboard() {
             running = prefs.getBoolean(ServerService.KEY_RUNNING, false)
             error = prefs.getString(ServerService.KEY_ERROR, "") ?: ""
             tunnelRunning = prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
+            tunnelActive = prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_ACTIVE, false)
             tunnelError = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: ""
             tunnelLog = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: ""
             publicUrl = prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: ""
@@ -187,7 +189,7 @@ private fun Dashboard() {
             Button(
                 onClick = { startAutomaticConnection() },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !tunnelRunning
+                enabled = !tunnelActive
             ) { Text(if (publicUrl.isBlank()) "إنشاء اتصال وعنوان تلقائياً" else "إنشاء عنوان مؤقت جديد") }
         }
 
@@ -197,7 +199,7 @@ private fun Dashboard() {
                 message = "تم طلب إيقاف الاتصال الخارجي"
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = tunnelRunning || publicUrl.isNotBlank()
+            enabled = tunnelActive || tunnelRunning || publicUrl.isNotBlank()
         ) { Text("إيقاف الاتصال الخارجي") }
 
         if (tunnelError.isNotBlank()) Text("تفاصيل الاتصال: $tunnelError", color = MaterialTheme.colorScheme.error)
@@ -256,7 +258,7 @@ private fun Dashboard() {
         Text("• app_info — معلومات إصدار تطبيق MCP")
         Text("• list_app_files — قائمة ملفات التطبيق الخاصة فقط")
         Text(
-            "مهم: العنوان التلقائي من Quick Tunnel مجاني ومؤقت وقد يتغير عند إنشاء اتصال جديد. اختيار اسم ثابت خاص بك يحتاج نطاقاً تملكه وربطه بخدمة DNS؛ لا يمكن ضمان اسم دائم عشوائي دون ذلك. لا تفتح منفذ الهاتف مباشرة على الإنترنت.",
+            "مهم: Quick Tunnel مؤقت. للحصول على عنوان ثابت اختر وضع ثابت، وأدخل النطاق ورمز Named Tunnel اللذين أعددتهما في Cloudflare. التطبيق يعيد المحاولة تلقائياً عند الانقطاع، لكن الهاتف والإنترنت يجب أن يبقيا متاحين.",
             style = MaterialTheme.typography.bodySmall
         )
     }
