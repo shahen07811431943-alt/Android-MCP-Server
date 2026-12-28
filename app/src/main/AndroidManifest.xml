@@ -17,6 +17,14 @@
             </intent-filter>
         </activity>
         <service
+            android:name=".CloudflareTunnelService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled secure Cloudflare tunnel for MCP server" />
+        </service>
+        <service
             android:name=".ServerService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
