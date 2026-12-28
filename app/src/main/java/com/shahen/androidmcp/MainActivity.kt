@@ -52,7 +52,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
 private fun startServiceForSavedFixedTunnel(context: Context, prefs: android.content.SharedPreferences) {
     prefs.edit().putString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_NAMED).apply()
     val server = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
