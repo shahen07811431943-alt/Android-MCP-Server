@@ -55,6 +55,16 @@ jobs:
           print(f"Prepared ARM64 Cloudflare engine; patched {count} resolver path(s)")
           PY
           file app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+      - name: Verify Cloudflare engine is ARM64
+        run: |
+          python3 - <<'PY'
+          import struct
+          from pathlib import Path
+          data = Path("app/src/main/jniLibs/arm64-v8a/libcloudflared.so").read_bytes()
+          if data[:4] != b"\\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
+              raise SystemExit("Cloudflare engine is not a 64-bit AArch64 ELF")
+          print("Verified Cloudflare engine: ELF64 AArch64")
+          PY
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Run unit tests
