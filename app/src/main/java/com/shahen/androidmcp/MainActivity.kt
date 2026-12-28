@@ -138,14 +138,19 @@ private fun Dashboard() {
             Button(onClick = {
                 if (publicHost.isBlank() || !publicHost.contains(".")) {
                     message = "أدخل اسم النطاق العام أولاً"
-                } else if (tunnelToken.isBlank()) {
-                    message = "أدخل رمز Cloudflare Tunnel"
                 } else {
-                    tunnelTokenStore.save(tunnelToken)
-                    prefs.edit().putString("public_hostname", publicHost).apply()
-                    val intent = Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_START)
-                    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-                    message = "تم طلب تشغيل نفق Cloudflare"
+                    val validTunnelToken = TunnelTokenStore.extractAndValidate(tunnelToken)
+                    if (validTunnelToken == null) {
+                        message = "رمز Cloudflare غير صالح؛ الصق رمز النفق أو أمر التثبيت كاملاً"
+                    } else {
+                        tunnelToken = validTunnelToken
+                        tunnelTokenStore.save(validTunnelToken)
+                        prefs.edit().putString("public_hostname", publicHost).apply()
+                        if (!running) startServer()
+                        val intent = Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_START)
+                        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+                        message = "تم طلب تشغيل خادم MCP ونفق Cloudflare"
+                    }
                 }
             }, modifier = Modifier.weight(1f), enabled = !tunnelRunning) { Text("تشغيل الاتصال الخارجي") }
             Button(onClick = {
@@ -178,7 +183,7 @@ private fun Dashboard() {
                 message = "تم إنشاء رمز جديد"
             }) { Text("تغيير الرمز") }
         }
-        Button(onClick = { copy("MCP connection", "URL: $endpoint\nAuthorization: Bearer $token") }, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = { copy("MCP connection", "URL: ${if (endpoint.isBlank()) "https://[YOUR-HOSTNAME]/mcp" else endpoint}\nAuthorization: Bearer $token") }, modifier = Modifier.fillMaxWidth()) {
             Text("نسخ بيانات الاتصال كاملة")
         }
 
