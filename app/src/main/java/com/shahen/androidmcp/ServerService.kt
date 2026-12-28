@@ -27,7 +27,11 @@ class ServerService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_START, null -> {
+            ACTION_START, ACTION_RESTART, null -> {
+                if (intent?.action == ACTION_RESTART) {
+                    mcpServer?.stop()
+                    mcpServer = null
+                }
                 val notification = Notification.Builder(this, CHANNEL_ID)
                     .setContentTitle("Android MCP Server")
                     .setContentText("MCP server is running")
@@ -74,6 +78,7 @@ class ServerService : Service() {
     companion object {
         const val ACTION_START = "com.shahen.androidmcp.START"
         const val ACTION_STOP = "com.shahen.androidmcp.STOP"
+        const val ACTION_RESTART = "com.shahen.androidmcp.RESTART"
         const val PREFS = "mcp_server_state"
         const val KEY_RUNNING = "running"
         const val KEY_ERROR = "last_error"
