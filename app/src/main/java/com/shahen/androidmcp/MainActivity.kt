@@ -61,6 +61,7 @@ private fun Dashboard() {
     var publicUrl by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: "") }
     var tunnelRunning by remember { mutableStateOf(prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)) }
     var tunnelError by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: "") }
+    var tunnelLog by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: "") }
     var showToken by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(prefs.getBoolean(ServerService.KEY_RUNNING, false)) }
     var error by remember { mutableStateOf(prefs.getString(ServerService.KEY_ERROR, "") ?: "") }
@@ -72,6 +73,7 @@ private fun Dashboard() {
             error = prefs.getString(ServerService.KEY_ERROR, "") ?: ""
             tunnelRunning = prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
             tunnelError = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: ""
+            tunnelLog = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: ""
             publicUrl = prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: ""
             delay(1000)
         }
@@ -141,6 +143,13 @@ private fun Dashboard() {
         ) { Text("إيقاف الاتصال الخارجي") }
 
         if (tunnelError.isNotBlank()) Text("تفاصيل الاتصال: $tunnelError", color = MaterialTheme.colorScheme.error)
+        if (tunnelLog.isNotBlank()) {
+            Text("سجل تشخيص النفق", style = MaterialTheme.typography.titleSmall)
+            Text(tunnelLog, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { copy("Cloudflare tunnel diagnostic log", tunnelLog) }) {
+                Text("نسخ سجل الخطأ")
+            }
+        }
 
         Text("رمز المصادقة", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
