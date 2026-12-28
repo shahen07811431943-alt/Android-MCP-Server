@@ -76,7 +76,7 @@ class CloudflareTunnelService : Service() {
             // The bundled cloudflared binary has /etc/resolv.conf redirected to stdin.
             // Feed Android's active network DNS configuration before reading its logs.
             child.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-                dnsServers.forEach { dns -> writer.write("nameserver $dns\\n") }
+                dnsServers.forEach { dns -> writer.write("nameserver $dns\n") }
             }
             child.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
