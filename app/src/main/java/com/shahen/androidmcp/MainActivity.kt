@@ -44,8 +44,6 @@ import kotlinx.coroutines.delay
 
 private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
 
-private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
