@@ -36,6 +36,7 @@ class CloudflareTunnelService : Service() {
                 process = null
                 workerRunning.set(false)
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_TUNNEL_ACTIVE, false)
                     .putBoolean(KEY_TUNNEL_RUNNING, false)
                     .putString(KEY_TUNNEL_ERROR, "").apply()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -47,6 +48,7 @@ class CloudflareTunnelService : Service() {
                 if (!workerRunning.compareAndSet(false, true)) return START_STICKY
                 stopping.set(false)
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_TUNNEL_ACTIVE, true)
                     .putString(KEY_TUNNEL_ERROR, "")
                     .putString(KEY_TUNNEL_LOG, "بدء تشغيل محرك Cloudflare…").apply()
                 val quick = intent.action == ACTION_START_QUICK
@@ -59,6 +61,7 @@ class CloudflareTunnelService : Service() {
                 val savedMode = prefs.getString(KEY_TUNNEL_MODE, MODE_QUICK) ?: MODE_QUICK
                 if (!workerRunning.compareAndSet(false, true)) return START_STICKY
                 stopping.set(false)
+                prefs.edit().putBoolean(KEY_TUNNEL_ACTIVE, true).apply()
                 startForeground(NOTIFICATION_ID, notification("استعادة اتصال Cloudflare…"))
                 Thread { runTunnel(savedMode != MODE_NAMED) }.start()
             }
@@ -164,6 +167,7 @@ class CloudflareTunnelService : Service() {
             process?.destroy()
             process = null
             workerRunning.set(false)
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_TUNNEL_ACTIVE, false).apply()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -259,6 +263,7 @@ class CloudflareTunnelService : Service() {
         const val ACTION_STOP = "com.shahen.androidmcp.TUNNEL_STOP"
         const val PREFS = "mcp_server_state"
         const val KEY_TUNNEL_RUNNING = "tunnel_running"
+        const val KEY_TUNNEL_ACTIVE = "tunnel_active"
         const val KEY_TUNNEL_ERROR = "tunnel_error"
         const val KEY_TUNNEL_LOG = "tunnel_log"
         const val KEY_PUBLIC_URL = "public_url"
