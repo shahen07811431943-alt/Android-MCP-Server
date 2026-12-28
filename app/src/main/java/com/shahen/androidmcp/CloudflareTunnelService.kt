@@ -34,13 +34,9 @@ class CloudflareTunnelService : Service() {
                 process?.destroy()
                 process?.destroyForcibly()
                 process = null
-                workerRunning.set(false)
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putBoolean(KEY_TUNNEL_ACTIVE, false)
                     .putBoolean(KEY_TUNNEL_RUNNING, false)
                     .putString(KEY_TUNNEL_ERROR, "").apply()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_START_QUICK, ACTION_START_NAMED -> {
