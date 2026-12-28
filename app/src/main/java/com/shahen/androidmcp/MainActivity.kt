@@ -1,5 +1,7 @@
 package com.shahen.androidmcp
 
+private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -213,9 +215,5 @@ private fun Dashboard() {
         Text("• app_info — معلومات التطبيق")
         Text("• list_app_files — ملفات مساحة التطبيق الخاصة فقط")
         Text("ملاحظة: Quick Tunnel عنوانه مؤقت وليس ثابتاً. عند تغيّره حدّث عنوان الاتصال في Claude. يحتاج Claude أيضاً إلى إرسال ترويسة Authorization: Bearer مع رمز المصادقة.")
-    }
-    
-    companion object {
-        private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
     }
 }
