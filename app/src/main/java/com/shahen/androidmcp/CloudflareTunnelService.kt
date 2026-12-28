@@ -44,6 +44,9 @@ class CloudflareTunnelService : Service() {
                 startForeground(NOTIFICATION_ID, notification("جارٍ إنشاء اتصال HTTPS…"))
                 if (process != null) return START_STICKY
                 stopping.set(false)
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_TUNNEL_ERROR, "")
+                    .putString(KEY_TUNNEL_LOG, "بدء تشغيل محرك Cloudflare…").apply()
                 val quick = intent.action == ACTION_START_QUICK
                 Thread { runTunnel(quick) }.start()
             }
@@ -81,6 +84,9 @@ class CloudflareTunnelService : Service() {
             child.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     Log.i(TAG, line)
+                    val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    val previous = prefs.getString(KEY_TUNNEL_LOG, "") ?: ""
+                    prefs.edit().putString(KEY_TUNNEL_LOG, (previous + "\n" + line).takeLast(6000)).apply()
                     val quickUrl = QUICK_URL.find(line)?.value
                     if (quick && quickUrl != null) {
                         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -172,6 +178,7 @@ class CloudflareTunnelService : Service() {
         const val PREFS = "mcp_server_state"
         const val KEY_TUNNEL_RUNNING = "tunnel_running"
         const val KEY_TUNNEL_ERROR = "tunnel_error"
+        const val KEY_TUNNEL_LOG = "tunnel_log"
         const val KEY_PUBLIC_URL = "public_url"
         private val QUICK_URL = Regex("https://[a-z0-9-]+\\.trycloudflare\\.com", RegexOption.IGNORE_CASE)
         private const val CHANNEL = "mcp_https_tunnel"
