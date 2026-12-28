@@ -33,13 +33,12 @@ jobs:
           mkdir -p app/src/main/jniLibs/arm64-v8a
           RELEASE_URL="https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$RELEASE_URL" -o /tmp/cloudflared-release.json
+          # Use the release asset URL directly; the API asset endpoint may reject anonymous binary downloads.
           ASSET_ID="$(jq -er '.assets[] | select(.name == "cloudflared-linux-arm64") | .id' /tmp/cloudflared-release.json)"
           DIGEST="$(jq -er '.assets[] | select(.name == "cloudflared-linux-arm64") | .digest' /tmp/cloudflared-release.json)"
           [[ "$DIGEST" == sha256:* ]]
-          ASSET_URL="https://api.github.com/repos/cloudflare/cloudflared/releases/assets/$ASSET_ID"
+          ASSET_URL="$(jq -er '.assets[] | select(.name == "cloudflared-linux-arm64") | .browser_download_url' /tmp/cloudflared-release.json)"
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
-            -H "Accept: application/octet-stream" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
             "$ASSET_URL" -o /tmp/cloudflared-linux-arm64
           echo "${DIGEST#sha256:}  /tmp/cloudflared-linux-arm64" | sha256sum --check -
           python3 - <<'PY'
