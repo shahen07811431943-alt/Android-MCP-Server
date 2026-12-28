@@ -185,6 +185,9 @@ private fun Dashboard() {
         Spacer(Modifier.height(4.dp))
         Text("الأدوات المتاحة", style = MaterialTheme.typography.titleMedium)
         Text("• device_info — معلومات الهاتف وإصدار Android")
+        Text("• battery_status — مستوى البطارية وحالة الشحن")
+        Text("• network_status — حالة الاتصال ونوع الشبكة دون كشف معرفاتها")
+        Text("• app_info — معلومات إصدار تطبيق MCP")
         Text("• list_app_files — قائمة ملفات التطبيق الخاصة فقط")
         Text(
             "مهم: العنوان التلقائي من Quick Tunnel مجاني ومؤقت وقد يتغير عند إنشاء اتصال جديد. اختيار اسم ثابت خاص بك يحتاج نطاقاً تملكه وربطه بخدمة DNS؛ لا يمكن ضمان اسم دائم عشوائي دون ذلك. لا تفتح منفذ الهاتف مباشرة على الإنترنت.",
