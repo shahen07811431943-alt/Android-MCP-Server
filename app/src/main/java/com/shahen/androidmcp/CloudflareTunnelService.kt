@@ -59,7 +59,7 @@ class CloudflareTunnelService : Service() {
             }
             null -> {
                 val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-                val savedMode = prefs.getString(KEY_TUNNEL_MODE, MODE_NAMED) ?: MODE_NAMED
+                val savedMode = prefs.getString(KEY_TUNNEL_MODE, MODE_QUICK) ?: MODE_QUICK
                 if (!workerRunning.compareAndSet(false, true)) return START_STICKY
                 stopping.set(false)
                 prefs.edit().putBoolean(KEY_TUNNEL_ACTIVE, true).apply()
