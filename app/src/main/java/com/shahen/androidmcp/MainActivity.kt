@@ -155,8 +155,7 @@ private fun Dashboard() {
         }
 
         Text("العنوان الثابت فقط", style = MaterialTheme.typography.titleMedium)
-        run {
-            Text("إعداد النطاق الثابت", style = MaterialTheme.typography.titleMedium)
+        Text("إعداد النطاق الثابت", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 value = fixedHostname, onValueChange = { fixedHostname = it }, singleLine = true,
                 label = { Text("النطاق العام في Cloudflare") },
@@ -170,7 +169,6 @@ private fun Dashboard() {
             Text("أنشئ Named Tunnel في حساب Cloudflare، واربط Public Hostname بالنطاق أعلاه وبالخدمة http://localhost:8765، ثم الصق رمز النفق هنا. يحتفظ التطبيق بالرمز مشفراً على الهاتف.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { saveAndStartFixedTunnel() }, modifier = Modifier.fillMaxWidth()) {
                 Text("حفظ النطاق والاتصال به دائماً")
-            }
         }
         Text("عنوان الاتصال العام", style = MaterialTheme.typography.titleMedium)
         Text(if (tunnelRunning) "● النفق متصل فعلياً" else if (publicUrl.isNotBlank()) "● العنوان محفوظ؛ النفق غير متصل حالياً" else "● لا يوجد عنوان اتصال بعد")
