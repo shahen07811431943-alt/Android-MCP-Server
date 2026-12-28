@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -11,6 +12,21 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class TunnelTokenStore(context: Context) {
+    companion object {
+        fun extractAndValidate(raw: String): String? {
+            val candidate = Regex("""eyJh[A-Za-z0-9+/=_-]{30,}""").find(raw)?.value ?: raw.trim()
+            return runCatching {
+                val padded = candidate + "=".repeat((4 - candidate.length % 4) % 4)
+                val decoded = Base64.decode(padded, Base64.DEFAULT or Base64.URL_SAFE)
+                val json = JSONObject(String(decoded, Charsets.UTF_8))
+                if (json.optString("a").isNotBlank() &&
+                    json.optString("t").isNotBlank() &&
+                    json.optString("s").isNotBlank()
+                ) candidate else null
+            }.getOrNull()
+        }
+    }
+
     private val prefs = context.getSharedPreferences("cloudflare_tunnel_secure", Context.MODE_PRIVATE)
     private val alias = "android_mcp_cloudflare_key"
 
