@@ -7,10 +7,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -46,42 +42,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val callback = intent.data ?: return
-        if (callback.scheme != "androidmcp") return
-        lifecycleScope.launch {
-            try {
-                val count = withContext(Dispatchers.IO) {
-                    val client = CloudflareOAuthClient(this@MainActivity)
-                    val access = client.handleRedirect(callback)
-                    client.loadAccounts(access).size
-                }
-                Toast.makeText(this@MainActivity, "تم ربط Cloudflare؛ عدد الحسابات: $count", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, e.message ?: "فشل ربط Cloudflare", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7301)
-        }
+        ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7301)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Dashboard() } } }
     }
-}
-
-private fun startServiceForSavedFixedTunnel(context: Context, prefs: android.content.SharedPreferences) {
-    prefs.edit().putString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_NAMED).apply()
-    val server = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
-    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(server) else context.startService(server)
-    val tunnel = Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_START_NAMED)
-    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(tunnel) else context.startService(tunnel)
 }
 
 @Composable
@@ -95,21 +62,44 @@ private fun Dashboard() {
     var tunnelActive by remember { mutableStateOf(prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_ACTIVE, false)) }
     var tunnelError by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: "") }
     var tunnelLog by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: "") }
-    var showToken by remember { mutableStateOf(false) }
-    var fixedHostname by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, "") ?: "") }
-    var cloudflareTunnelToken by remember { mutableStateOf(TunnelTokenStore(context).get()) }
-    var connectionMode by remember { mutableStateOf(CloudflareTunnelService.MODE_NAMED) }
     var running by remember { mutableStateOf(prefs.getBoolean(ServerService.KEY_RUNNING, false)) }
     var error by remember { mutableStateOf(prefs.getString(ServerService.KEY_ERROR, "") ?: "") }
+    var showToken by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var cloudflareLinked by remember { mutableStateOf(CloudflareOAuthClient(context).savedAccessToken() != null) }
+
+    fun startServer() {
+        prefs.edit().putInt(ServerService.KEY_PORT, 8765).apply()
+        val intent = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+    }
+
+    fun startQuickTunnel() {
+        prefs.edit()
+            .putString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_QUICK)
+            .putBoolean(KEY_QUICK_AUTOSTART, true)
+            .putBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
+            .putString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "")
+            .apply()
+        startServer()
+        val intent = Intent(context, CloudflareTunnelService::class.java)
+            .setAction(CloudflareTunnelService.ACTION_START_QUICK)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+        message = "بدأ تشغيل خادم MCP والنفق المجاني؛ انتظر ظهور العنوان."
+    }
+
+    fun copy(label: String, value: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
+        message = "تم نسخ $label"
+    }
 
     LaunchedEffect(Unit) {
-        val savedHost = prefs.getString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, "").orEmpty()
-        val savedTunnelToken = TunnelTokenStore(context).get()
-        if (savedHost.isNotBlank() && savedTunnelToken.isNotBlank() &&
+        if (prefs.getBoolean(KEY_QUICK_AUTOSTART, false) &&
             !prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_ACTIVE, false)) {
-            startServiceForSavedFixedTunnel(context, prefs)
+            startServer()
+            val intent = Intent(context, CloudflareTunnelService::class.java)
+                .setAction(CloudflareTunnelService.ACTION_START_QUICK)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
         }
         while (true) {
             running = prefs.getBoolean(ServerService.KEY_RUNNING, false)
@@ -119,125 +109,56 @@ private fun Dashboard() {
             tunnelError = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: ""
             tunnelLog = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: ""
             publicUrl = prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: ""
-            cloudflareLinked = CloudflareOAuthClient(context).savedAccessToken() != null
             delay(1000)
         }
     }
 
-    fun copy(label: String, value: String) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
-        message = "$label: تم النسخ"
-    }
-
-    fun startServer() {
-        prefs.edit().putInt(ServerService.KEY_PORT, 8765).apply()
-        val intent = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
-        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-    }
-
-    fun saveAndStartFixedTunnel() {
-        val hostname = fixedHostname.trim().removePrefix("https://").removeSuffix("/")
-        val extracted = TunnelTokenStore.extractAndValidate(cloudflareTunnelToken)
-        if (!hostname.contains(".") || hostname.contains("/") || hostname.contains(" ")) {
-            message = "أدخل اسم النطاق الكامل الذي أعددته في Cloudflare، مثل mcp.example.com"
-            return
-        }
-        if (extracted == null) {
-            message = "رمز Cloudflare Tunnel غير صالح؛ الصق رمز Named Tunnel من لوحة Cloudflare"
-            return
-        }
-        TunnelTokenStore(context).save(extracted)
-        prefs.edit()
-            .putString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, hostname)
-            .putString(CloudflareTunnelService.KEY_PUBLIC_URL, "https://$hostname")
-            .putString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_NAMED)
-            .putBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
-            .apply()
-        connectionMode = CloudflareTunnelService.MODE_NAMED
-        startServer()
-        val intent = Intent(context, CloudflareTunnelService::class.java)
-            .setAction(CloudflareTunnelService.ACTION_START_NAMED)
-        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-        message = "تم حفظ إعداد النطاق الثابت؛ جارٍ اتصال Cloudflare به"
-    }
-
     val endpoint = if (publicUrl.isBlank()) "" else "$publicUrl/mcp"
-
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Android MCP Server", style = MaterialTheme.typography.headlineMedium)
-        Text("خادم MCP بعنوان نطاق ثابت")
+        Text("اتصال مجاني بعنوان Quick Tunnel متغير")
 
-        Card(colors = CardDefaults.cardColors(containerColor = if (running) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer)) {
+        Card(colors = CardDefaults.cardColors(
+            containerColor = if (running) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer
+        )) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(if (running) "● خادم MCP يعمل" else "● خادم MCP متوقف", style = MaterialTheme.typography.titleLarge)
-                Text(if (running) "الخدمة تعمل على الهاتف" else "ابدأ الاتصال لتشغيل الخادم")
+                Text(if (running) "الخادم يعمل محلياً على الهاتف" else "ابدأ الاتصال لتشغيل الخادم")
                 if (error.isNotBlank()) Text("خطأ الخادم: $error", color = MaterialTheme.colorScheme.error)
             }
         }
 
-        Text("حساب Cloudflare", style = MaterialTheme.typography.titleMedium)
-        Text(if (cloudflareLinked) "● الحساب مرتبط" else "اربط حساب Cloudflare لإدارة النفق تلقائياً من التطبيق.")
-        Button(onClick = {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, CloudflareOAuthClient(context).authorizationUri()))
-            } catch (e: Exception) {
-                message = e.message ?: "تعذر بدء تسجيل الدخول"
-            }
-        }, modifier = Modifier.fillMaxWidth(), enabled = !cloudflareLinked) {
-            Text(if (cloudflareLinked) "Cloudflare مرتبط" else "ربط حساب Cloudflare")
+        Text("اتصال الإنترنت", style = MaterialTheme.typography.titleMedium)
+        Text("اضغط تشغيل الاتصال. سيبدأ الهاتف خادم MCP ثم ينشئ Cloudflare Quick Tunnel مجانياً دون حساب Cloudflare أو شراء نطاق. العنوان عشوائي وقد يتغير عند إعادة إنشاء النفق.")
+        Button(onClick = { startQuickTunnel() }, modifier = Modifier.fillMaxWidth(), enabled = !tunnelActive) {
+            Text(if (tunnelActive) "الاتصال قيد التشغيل" else "تشغيل الاتصال التلقائي")
         }
 
-        Text("العنوان الثابت فقط", style = MaterialTheme.typography.titleMedium)
-        Text("إعداد النطاق الثابت", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = fixedHostname, onValueChange = { fixedHostname = it }, singleLine = true,
-                label = { Text("النطاق العام في Cloudflare") },
-                placeholder = { Text("mcp.example.com") }, modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = cloudflareTunnelToken, onValueChange = { cloudflareTunnelToken = it }, singleLine = true,
-                label = { Text("رمز Cloudflare Named Tunnel") },
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth()
-            )
-            Text("أنشئ Named Tunnel في حساب Cloudflare، واربط Public Hostname بالنطاق أعلاه وبالخدمة http://localhost:8765، ثم الصق رمز النفق هنا. يحتفظ التطبيق بالرمز مشفراً على الهاتف.", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { saveAndStartFixedTunnel() }, modifier = Modifier.fillMaxWidth()) {
-                Text("حفظ النطاق والاتصال به دائماً")
-        }
-        Text("عنوان الاتصال العام", style = MaterialTheme.typography.titleMedium)
-        Text(if (tunnelRunning) "● النفق متصل فعلياً" else if (publicUrl.isNotBlank()) "● العنوان محفوظ؛ النفق غير متصل حالياً" else "● لا يوجد عنوان اتصال بعد")
+        Text("عنوان MCP الحالي", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (tunnelRunning) "● النفق متصل فعلياً"
+            else if (publicUrl.isNotBlank()) "العنوان الأخير محفوظ، لكن النفق غير متصل حالياً"
+            else "بانتظار عنوان النفق…"
+        )
         if (endpoint.isNotBlank()) {
             Text(endpoint, fontFamily = FontFamily.Monospace)
-            Button(onClick = { copy("MCP HTTPS URL", endpoint) }, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { copy("عنوان MCP", endpoint) }, modifier = Modifier.fillMaxWidth()) {
                 Text("نسخ عنوان MCP")
             }
-        } else {
-            Text("سيظهر العنوان هنا تلقائياً بعد نجاح إنشاء النفق.")
         }
-
-        Button(
-            onClick = {
-                context.startService(Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_STOP))
-                message = "تم طلب إيقاف الاتصال الخارجي"
-            },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = tunnelActive || tunnelRunning || publicUrl.isNotBlank()
-        ) { Text("إيقاف الاتصال الخارجي") }
 
         if (tunnelError.isNotBlank()) Text("تفاصيل الاتصال: $tunnelError", color = MaterialTheme.colorScheme.error)
         if (tunnelLog.isNotBlank()) {
-            Text("سجل تشخيص النفق", style = MaterialTheme.typography.titleSmall)
+            Text("سجل تشخيص الاتصال", style = MaterialTheme.typography.titleSmall)
             Text(tunnelLog, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { copy("Cloudflare tunnel diagnostic log", tunnelLog) }) {
-                Text("نسخ سجل الخطأ")
-            }
+            TextButton(onClick = { copy("سجل التشخيص", tunnelLog) }) { Text("نسخ سجل الخطأ") }
         }
 
-        Text("رمز مصادقة MCP", style = MaterialTheme.typography.titleMedium)
-        Text("هذا رمز حماية مستقل عن عنوان النطاق ورمز Cloudflare. Claude يحتاج العنوان الثابت مع هذا الرمز في ترويسة Authorization: Bearer. يمكنك إبقاؤه كما هو أو تغييره من زر تغيير الرمز؛ عند تغييره يجب تحديث الرمز في إعداد Claude أيضاً.", style = MaterialTheme.typography.bodySmall)
+        Text("حماية اتصال MCP", style = MaterialTheme.typography.titleMedium)
+        Text("يحتفظ التطبيق برمز مصادقة عشوائي ومشفّر على الهاتف. عنوان النفق وحده ليس حماية؛ لذلك لا نكشف أدوات الهاتف للآخرين إذا عرفوا الرابط فقط.")
         OutlinedTextField(
             value = token, onValueChange = {}, readOnly = true, singleLine = true,
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
@@ -247,45 +168,52 @@ private fun Dashboard() {
             TextButton(onClick = { showToken = !showToken }) {
                 Text(if (showToken) "إخفاء الرمز" else "إظهار الرمز")
             }
-            Button(onClick = { copy("Bearer Token", token) }) { Text("نسخ الرمز") }
+            Button(onClick = { copy("رمز مصادقة MCP", token) }) { Text("نسخ رمز المصادقة") }
             TextButton(onClick = {
                 token = tokenStore.rotate()
-                if (running) {
-                    context.startService(Intent(context, ServerService::class.java).setAction(ServerService.ACTION_RESTART))
-                }
-                message = "تم إنشاء رمز مصادقة جديد؛ أُعيد تشغيل خادم MCP بالرمز الجديد"
+                if (running) context.startService(Intent(context, ServerService::class.java).setAction(ServerService.ACTION_RESTART))
+                message = "تم تغيير رمز المصادقة وإعادة تشغيل الخادم"
             }) { Text("تغيير الرمز") }
         }
 
         Button(
             onClick = {
-                if (endpoint.isBlank()) message = "أنشئ الاتصال أولاً حتى يظهر العنوان"
-                else copy("MCP connection", "URL: $endpoint\nAuthorization: Bearer $token")
+                if (endpoint.isBlank()) message = "انتظر حتى يظهر عنوان MCP أولاً"
+                else copy("بيانات اتصال MCP", "URL: $endpoint\nAuthorization: Bearer $token")
             },
             modifier = Modifier.fillMaxWidth()
-        ) { Text("نسخ بيانات الاتصال كاملة") }
+        ) { Text("نسخ بيانات الاتصال لـ Claude") }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = { startServer(); message = "تم طلب تشغيل الخادم" }, modifier = Modifier.weight(1f), enabled = !running) {
+            Button(onClick = { startServer(); message = "تم طلب تشغيل خادم MCP" }, modifier = Modifier.weight(1f), enabled = !running) {
                 Text("تشغيل الخادم")
             }
             Button(onClick = {
                 context.startService(Intent(context, ServerService::class.java).setAction(ServerService.ACTION_STOP))
-                message = "تم طلب إيقاف الخادم"
+                message = "تم طلب إيقاف خادم MCP"
             }, modifier = Modifier.weight(1f), enabled = running) { Text("إيقاف الخادم") }
+        }
+
+        Button(onClick = {
+            prefs.edit().putBoolean(KEY_QUICK_AUTOSTART, false).apply()
+            context.startService(Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_STOP))
+            message = "تم طلب إيقاف النفق وإلغاء إعادة تشغيله التلقائية"
+        }, modifier = Modifier.fillMaxWidth(), enabled = tunnelActive || tunnelRunning) {
+            Text("إيقاف النفق")
         }
 
         if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(4.dp))
-        Text("الأدوات المتاحة", style = MaterialTheme.typography.titleMedium)
+        Text("أدوات MCP المتاحة", style = MaterialTheme.typography.titleMedium)
         Text("• device_info — معلومات الهاتف وإصدار Android")
         Text("• battery_status — مستوى البطارية وحالة الشحن")
-        Text("• network_status — حالة الاتصال ونوع الشبكة دون كشف معرفاتها")
-        Text("• app_info — معلومات إصدار تطبيق MCP")
-        Text("• list_app_files — قائمة ملفات التطبيق الخاصة فقط")
-        Text(
-            "العنوان هنا لا يُنشأ عشوائياً. أدخل نطاقاً تملكه أو نطاقاً تملك صلاحية DNS عليه، وأكمل ربطه بـ Cloudflare Named Tunnel. سيعيد التطبيق استخدام النطاق نفسه عند كل تشغيل؛ تغيير النطاق يتم من هذه الخانة فقط.",
-            style = MaterialTheme.typography.bodySmall
-        )
+        Text("• network_status — حالة الاتصال ونوع الشبكة")
+        Text("• app_info — معلومات التطبيق")
+        Text("• list_app_files — ملفات مساحة التطبيق الخاصة فقط")
+        Text("ملاحظة: Quick Tunnel عنوانه مؤقت وليس ثابتاً. عند تغيّره حدّث عنوان الاتصال في Claude. يحتاج Claude أيضاً إلى إرسال ترويسة Authorization: Bearer مع رمز المصادقة.")
+    }
+    
+    companion object {
+        private const val KEY_QUICK_AUTOSTART = "quick_tunnel_auto_start"
     }
 }
