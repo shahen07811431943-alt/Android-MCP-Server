@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -133,6 +134,17 @@ private fun Dashboard() {
                 if (error.isNotBlank()) Text("خطأ الخادم: $error", color = MaterialTheme.colorScheme.error)
             }
         }
+
+        Text("إبقاء الخادم بالخلفية", style = MaterialTheme.typography.titleMedium)
+        Text("اسمح للتطبيق بالعمل دون قيود بطارية، وعلى HONOR فعّل التشغيل التلقائي والسماح بالنشاط في الخلفية من إعدادات تشغيل التطبيقات. الإشعار الدائم وقفل المعالج يساعدان على استمرار النفق، لكنهما لا يمنعان النظام من إيقافه قسراً.")
+        Button(onClick = {
+            try {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                message = "اختر Android MCP Server واسمح بعدم تحسين البطارية إن ظهر ضمن القائمة"
+            } catch (_: Exception) {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + context.packageName)))
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("فتح إعدادات استثناء البطارية") }
 
         Text("اتصال الإنترنت", style = MaterialTheme.typography.titleMedium)
         Text("اضغط تشغيل الاتصال. سيبدأ الهاتف خادم MCP ثم ينشئ Cloudflare Quick Tunnel مجانياً دون حساب Cloudflare أو شراء نطاق. العنوان عشوائي وقد يتغير عند إعادة إنشاء النفق.")
