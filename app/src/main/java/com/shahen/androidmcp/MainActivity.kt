@@ -1,6 +1,5 @@
 package com.shahen.androidmcp
 
-private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -42,6 +41,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+
+private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
 
 private const val QUICK_AUTOSTART_PREF = "quick_tunnel_auto_start"
 
