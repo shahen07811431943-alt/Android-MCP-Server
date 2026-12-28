@@ -102,6 +102,7 @@ private fun Dashboard() {
     var running by remember { mutableStateOf(prefs.getBoolean(ServerService.KEY_RUNNING, false)) }
     var error by remember { mutableStateOf(prefs.getString(ServerService.KEY_ERROR, "") ?: "") }
     var message by remember { mutableStateOf("") }
+    var cloudflareLinked by remember { mutableStateOf(CloudflareOAuthClient(context).savedAccessToken() != null) }
 
     LaunchedEffect(Unit) {
         val savedHost = prefs.getString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, "").orEmpty()
@@ -118,6 +119,7 @@ private fun Dashboard() {
             tunnelError = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: ""
             tunnelLog = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: ""
             publicUrl = prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: ""
+            cloudflareLinked = CloudflareOAuthClient(context).savedAccessToken() != null
             delay(1000)
         }
     }
@@ -175,6 +177,18 @@ private fun Dashboard() {
                 Text(if (running) "الخدمة تعمل على الهاتف" else "ابدأ الاتصال لتشغيل الخادم")
                 if (error.isNotBlank()) Text("خطأ الخادم: $error", color = MaterialTheme.colorScheme.error)
             }
+        }
+
+        Text("حساب Cloudflare", style = MaterialTheme.typography.titleMedium)
+        Text(if (cloudflareLinked) "● الحساب مرتبط" else "اربط حساب Cloudflare لإدارة النفق تلقائياً من التطبيق.")
+        Button(onClick = {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, CloudflareOAuthClient(context).authorizationUri()))
+            } catch (e: Exception) {
+                message = e.message ?: "تعذر بدء تسجيل الدخول"
+            }
+        }, modifier = Modifier.fillMaxWidth(), enabled = !cloudflareLinked) {
+            Text(if (cloudflareLinked) "Cloudflare مرتبط" else "ربط حساب Cloudflare")
         }
 
         Text("العنوان الثابت فقط", style = MaterialTheme.typography.titleMedium)
