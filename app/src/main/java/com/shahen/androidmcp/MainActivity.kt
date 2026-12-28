@@ -58,9 +58,7 @@ private fun Dashboard() {
     val prefs = remember { context.getSharedPreferences(ServerService.PREFS, Context.MODE_PRIVATE) }
     val tokenStore = remember { TokenStore(context) }
     var token by remember { mutableStateOf(tokenStore.getOrCreate()) }
-    val tunnelTokenStore = remember { TunnelTokenStore(context) }
-    var tunnelToken by remember { mutableStateOf(tunnelTokenStore.get()) }
-    var publicHost by remember { mutableStateOf(prefs.getString("public_hostname", "") ?: "") }
+    var publicUrl by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: "") }
     var tunnelRunning by remember { mutableStateOf(prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)) }
     var tunnelError by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: "") }
     var showToken by remember { mutableStateOf(false) }
@@ -74,6 +72,7 @@ private fun Dashboard() {
             error = prefs.getString(ServerService.KEY_ERROR, "") ?: ""
             tunnelRunning = prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
             tunnelError = prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: ""
+            publicUrl = prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "") ?: ""
             delay(1000)
         }
     }
@@ -88,114 +87,108 @@ private fun Dashboard() {
         prefs.edit().putInt(ServerService.KEY_PORT, 8765).apply()
         val intent = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-        message = "تم إرسال طلب تشغيل الخادم"
     }
+
+    fun startAutomaticConnection() {
+        startServer()
+        val intent = Intent(context, CloudflareTunnelService::class.java)
+            .setAction(CloudflareTunnelService.ACTION_START_QUICK)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+        message = "جارٍ تشغيل الخادم وإنشاء عنوان HTTPS تلقائياً"
+    }
+
+    val endpoint = if (publicUrl.isBlank()) "" else "$publicUrl/mcp"
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Android MCP Server", style = MaterialTheme.typography.headlineMedium)
-        Text("لوحة التحكم بالخادم والاتصال")
+        Text("خادم MCP واتصال HTTPS تلقائي")
+
         Card(colors = CardDefaults.cardColors(containerColor = if (running) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (running) "● الخادم يعمل" else "● الخادم متوقف", style = MaterialTheme.typography.titleLarge)
-                Text(if (running) "الخدمة تعمل على هذا الهاتف" else "ابدأ الخادم لتمكين اتصالات MCP")
-                if (error.isNotBlank()) Text("آخر خطأ: $error", color = MaterialTheme.colorScheme.error)
+                Text(if (running) "● خادم MCP يعمل" else "● خادم MCP متوقف", style = MaterialTheme.typography.titleLarge)
+                Text(if (running) "الخدمة تعمل على الهاتف" else "ابدأ الاتصال لتشغيل الخادم")
+                if (error.isNotBlank()) Text("خطأ الخادم: $error", color = MaterialTheme.colorScheme.error)
             }
         }
 
-        Text("اتصال HTTPS الثابت", style = MaterialTheme.typography.titleMedium)
-        Text(if (tunnelRunning) "● نفق Cloudflare متصل" else "● نفق Cloudflare غير متصل",
-            color = if (tunnelRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-        OutlinedTextField(
-            value = publicHost,
-            onValueChange = { publicHost = it.trim().removePrefix("https://").trimEnd('/') },
-            label = { Text("النطاق العام الذي أعددته في Cloudflare") },
-            placeholder = { Text("mcp.example.com") },
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        val endpoint = if (publicHost.isBlank()) "" else "https://${publicHost}/mcp"
-        if (endpoint.isNotBlank()) Text(endpoint, fontFamily = FontFamily.Monospace)
-        OutlinedTextField(
-            value = tunnelToken,
-            onValueChange = { tunnelToken = it.trim() },
-            label = { Text("رمز Cloudflare Tunnel") },
-            placeholder = { Text("الصق رمز النفق من لوحة Cloudflare") },
-            singleLine = true,
-            visualTransformation = if (showTunnelToken) VisualTransformation.None else PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
-        TextButton(onClick = { showTunnelToken = !showTunnelToken }) {
-            Text(if (showTunnelToken) "إخفاء رمز النفق" else "إظهار رمز النفق")
+        Text("عنوان الاتصال العام", style = MaterialTheme.typography.titleMedium)
+        Text(if (tunnelRunning) "● الاتصال الخارجي جاهز" else "● جارٍ انتظار عنوان الاتصال")
+        if (endpoint.isNotBlank()) {
+            Text(endpoint, fontFamily = FontFamily.Monospace)
+            Button(onClick = { copy("MCP HTTPS URL", endpoint) }, modifier = Modifier.fillMaxWidth()) {
+                Text("نسخ عنوان MCP")
+            }
+        } else {
+            Text("سيظهر العنوان هنا تلقائياً بعد نجاح إنشاء النفق.")
         }
-        Text("يُحفظ رمز النفق مشفّراً داخل الهاتف. لا تشاركه مع أي شخص.", style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = {
-                if (publicHost.isBlank() || !publicHost.contains(".")) {
-                    message = "أدخل اسم النطاق العام أولاً"
-                } else {
-                    val validTunnelToken = TunnelTokenStore.extractAndValidate(tunnelToken)
-                    if (validTunnelToken == null) {
-                        message = "رمز Cloudflare غير صالح؛ الصق رمز النفق أو أمر التثبيت كاملاً"
-                    } else {
-                        tunnelToken = validTunnelToken
-                        tunnelTokenStore.save(validTunnelToken)
-                        prefs.edit().putString("public_hostname", publicHost).apply()
-                        if (!running) startServer()
-                        val intent = Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_START)
-                        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-                        message = "تم طلب تشغيل خادم MCP ونفق Cloudflare"
-                    }
-                }
-            }, modifier = Modifier.weight(1f), enabled = !tunnelRunning) { Text("تشغيل الاتصال الخارجي") }
-            Button(onClick = {
-                context.startService(Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_STOP))
-                message = "تم طلب إيقاف النفق"
-            }, modifier = Modifier.weight(1f), enabled = tunnelRunning) { Text("إيقاف النفق") }
-        }
-        if (tunnelError.isNotBlank()) Text("خطأ النفق: $tunnelError", color = MaterialTheme.colorScheme.error)
-        Button(onClick = {
-            if (endpoint.isBlank()) message = "أدخل النطاق أولاً"
-            else copy("MCP HTTPS URL", endpoint)
-        }, modifier = Modifier.fillMaxWidth(), enabled = endpoint.isNotBlank()) { Text("نسخ عنوان HTTPS الثابت") }
 
-        Text("رمز المصادقة (Bearer Token)", style = MaterialTheme.typography.titleMedium)
+        Button(
+            onClick = { startAutomaticConnection() },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !tunnelRunning
+        ) { Text(if (publicUrl.isBlank()) "إنشاء اتصال وعنوان تلقائياً" else "إنشاء عنوان جديد") }
+
+        Button(
+            onClick = {
+                context.startService(Intent(context, CloudflareTunnelService::class.java).setAction(CloudflareTunnelService.ACTION_STOP))
+                message = "تم طلب إيقاف الاتصال الخارجي"
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = tunnelRunning || publicUrl.isNotBlank()
+        ) { Text("إيقاف الاتصال الخارجي") }
+
+        if (tunnelError.isNotBlank()) Text("تفاصيل الاتصال: $tunnelError", color = MaterialTheme.colorScheme.error)
+
+        Text("رمز المصادقة", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
             value = token, onValueChange = {}, readOnly = true, singleLine = true,
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth()
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { showToken = !showToken }) { Text(if (showToken) "إخفاء الرمز" else "إظهار الرمز") }
+            TextButton(onClick = { showToken = !showToken }) {
+                Text(if (showToken) "إخفاء الرمز" else "إظهار الرمز")
+            }
             Button(onClick = { copy("Bearer Token", token) }) { Text("نسخ الرمز") }
             TextButton(onClick = {
                 token = tokenStore.rotate()
                 if (running) {
                     context.stopService(Intent(context, ServerService::class.java))
-                    val intent = Intent(context, ServerService::class.java).setAction(ServerService.ACTION_START)
-                    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+                    startServer()
                 }
-                message = "تم إنشاء رمز جديد"
+                message = "تم إنشاء رمز مصادقة جديد"
             }) { Text("تغيير الرمز") }
         }
-        Button(onClick = { copy("MCP connection", "URL: ${if (endpoint.isBlank()) "https://[YOUR-HOSTNAME]/mcp" else endpoint}\nAuthorization: Bearer $token") }, modifier = Modifier.fillMaxWidth()) {
-            Text("نسخ بيانات الاتصال كاملة")
-        }
+
+        Button(
+            onClick = {
+                if (endpoint.isBlank()) message = "أنشئ الاتصال أولاً حتى يظهر العنوان"
+                else copy("MCP connection", "URL: $endpoint\nAuthorization: Bearer $token")
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("نسخ بيانات الاتصال كاملة") }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = { startServer() }, modifier = Modifier.weight(1f), enabled = !running) { Text("تشغيل الخادم") }
+            Button(onClick = { startServer(); message = "تم طلب تشغيل الخادم" }, modifier = Modifier.weight(1f), enabled = !running) {
+                Text("تشغيل الخادم")
+            }
             Button(onClick = {
                 context.startService(Intent(context, ServerService::class.java).setAction(ServerService.ACTION_STOP))
-                message = "تم إرسال طلب الإيقاف"
+                message = "تم طلب إيقاف الخادم"
             }, modifier = Modifier.weight(1f), enabled = running) { Text("إيقاف الخادم") }
         }
+
         if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(4.dp))
         Text("الأدوات المتاحة", style = MaterialTheme.typography.titleMedium)
         Text("• device_info — معلومات الهاتف وإصدار Android")
         Text("• list_app_files — قائمة ملفات التطبيق الخاصة فقط")
-        Text("ملاحظة: يجب إعداد Public Hostname في Cloudflare ليوجه إلى http://localhost:8765. لا تفتح منفذ الهاتف مباشرة على الإنترنت.", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "مهم: العنوان التلقائي من Quick Tunnel مجاني ومؤقت وقد يتغير عند إنشاء اتصال جديد. اختيار اسم ثابت خاص بك يحتاج نطاقاً تملكه وربطه بخدمة DNS؛ لا يمكن ضمان اسم دائم عشوائي دون ذلك. لا تفتح منفذ الهاتف مباشرة على الإنترنت.",
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }
-
