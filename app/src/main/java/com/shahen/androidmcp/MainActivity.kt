@@ -63,6 +63,9 @@ private fun Dashboard() {
     var tunnelError by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, "") ?: "") }
     var tunnelLog by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_LOG, "") ?: "") }
     var showToken by remember { mutableStateOf(false) }
+    var fixedHostname by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, "") ?: "") }
+    var cloudflareTunnelToken by remember { mutableStateOf(TunnelTokenStore(context).get()) }
+    var connectionMode by remember { mutableStateOf(prefs.getString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_QUICK) ?: CloudflareTunnelService.MODE_QUICK) }
     var running by remember { mutableStateOf(prefs.getBoolean(ServerService.KEY_RUNNING, false)) }
     var error by remember { mutableStateOf(prefs.getString(ServerService.KEY_ERROR, "") ?: "") }
     var message by remember { mutableStateOf("") }
@@ -93,10 +96,37 @@ private fun Dashboard() {
 
     fun startAutomaticConnection() {
         startServer()
+        connectionMode = CloudflareTunnelService.MODE_QUICK
         val intent = Intent(context, CloudflareTunnelService::class.java)
             .setAction(CloudflareTunnelService.ACTION_START_QUICK)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-        message = "جارٍ تشغيل الخادم وإنشاء عنوان HTTPS تلقائياً"
+        message = "جارٍ تشغيل Quick Tunnel؛ عنوانه مؤقت وقد يتغير"
+    }
+
+    fun saveAndStartFixedTunnel() {
+        val hostname = fixedHostname.trim().removePrefix("https://").removeSuffix("/")
+        val extracted = TunnelTokenStore.extractAndValidate(cloudflareTunnelToken)
+        if (!hostname.contains(".") || hostname.contains("/") || hostname.contains(" ")) {
+            message = "أدخل اسم النطاق الكامل الذي أعددته في Cloudflare، مثل mcp.example.com"
+            return
+        }
+        if (extracted == null) {
+            message = "رمز Cloudflare Tunnel غير صالح؛ الصق رمز Named Tunnel من لوحة Cloudflare"
+            return
+        }
+        TunnelTokenStore(context).save(extracted)
+        prefs.edit()
+            .putString(CloudflareTunnelService.KEY_FIXED_HOSTNAME, hostname)
+            .putString(CloudflareTunnelService.KEY_PUBLIC_URL, "https://$hostname")
+            .putString(CloudflareTunnelService.KEY_TUNNEL_MODE, CloudflareTunnelService.MODE_NAMED)
+            .putBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false)
+            .apply()
+        connectionMode = CloudflareTunnelService.MODE_NAMED
+        startServer()
+        val intent = Intent(context, CloudflareTunnelService::class.java)
+            .setAction(CloudflareTunnelService.ACTION_START_NAMED)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+        message = "تم حفظ إعداد النطاق الثابت؛ جارٍ اتصال Cloudflare به"
     }
 
     val endpoint = if (publicUrl.isBlank()) "" else "$publicUrl/mcp"
@@ -116,8 +146,34 @@ private fun Dashboard() {
             }
         }
 
+        Text("نوع الاتصال", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { connectionMode = CloudflareTunnelService.MODE_QUICK }) {
+                Text(if (connectionMode == CloudflareTunnelService.MODE_QUICK) "✓ مؤقت" else "مؤقت")
+            }
+            TextButton(onClick = { connectionMode = CloudflareTunnelService.MODE_NAMED }) {
+                Text(if (connectionMode == CloudflareTunnelService.MODE_NAMED) "✓ ثابت" else "ثابت")
+            }
+        }
+        if (connectionMode == CloudflareTunnelService.MODE_NAMED) {
+            Text("إعداد النطاق الثابت", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = fixedHostname, onValueChange = { fixedHostname = it }, singleLine = true,
+                label = { Text("النطاق العام في Cloudflare") },
+                placeholder = { Text("mcp.example.com") }, modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = cloudflareTunnelToken, onValueChange = { cloudflareTunnelToken = it }, singleLine = true,
+                label = { Text("رمز Cloudflare Named Tunnel") },
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth()
+            )
+            Text("أنشئ Named Tunnel في حساب Cloudflare، واربط Public Hostname بالنطاق أعلاه وبالخدمة http://localhost:8765، ثم الصق رمز النفق هنا. يحتفظ التطبيق بالرمز مشفراً على الهاتف.", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = { saveAndStartFixedTunnel() }, modifier = Modifier.fillMaxWidth()) {
+                Text("حفظ وتشغيل العنوان الثابت")
+            }
+        }
         Text("عنوان الاتصال العام", style = MaterialTheme.typography.titleMedium)
-        Text(if (tunnelRunning) "● الاتصال الخارجي جاهز" else "● جارٍ انتظار عنوان الاتصال")
+        Text(if (tunnelRunning) "● النفق متصل فعلياً" else if (publicUrl.isNotBlank()) "● العنوان محفوظ؛ النفق غير متصل حالياً" else "● لا يوجد عنوان اتصال بعد")
         if (endpoint.isNotBlank()) {
             Text(endpoint, fontFamily = FontFamily.Monospace)
             Button(onClick = { copy("MCP HTTPS URL", endpoint) }, modifier = Modifier.fillMaxWidth()) {
@@ -127,11 +183,13 @@ private fun Dashboard() {
             Text("سيظهر العنوان هنا تلقائياً بعد نجاح إنشاء النفق.")
         }
 
-        Button(
-            onClick = { startAutomaticConnection() },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !tunnelRunning
-        ) { Text(if (publicUrl.isBlank()) "إنشاء اتصال وعنوان تلقائياً" else "إنشاء عنوان جديد") }
+        if (connectionMode == CloudflareTunnelService.MODE_QUICK) {
+            Button(
+                onClick = { startAutomaticConnection() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !tunnelRunning
+            ) { Text(if (publicUrl.isBlank()) "إنشاء اتصال وعنوان تلقائياً" else "إنشاء عنوان مؤقت جديد") }
+        }
 
         Button(
             onClick = {
@@ -165,10 +223,9 @@ private fun Dashboard() {
             TextButton(onClick = {
                 token = tokenStore.rotate()
                 if (running) {
-                    context.stopService(Intent(context, ServerService::class.java))
-                    startServer()
+                    context.startService(Intent(context, ServerService::class.java).setAction(ServerService.ACTION_RESTART))
                 }
-                message = "تم إنشاء رمز مصادقة جديد"
+                message = "تم إنشاء رمز مصادقة جديد؛ أُعيد تشغيل خادم MCP بالرمز الجديد"
             }) { Text("تغيير الرمز") }
         }
 
