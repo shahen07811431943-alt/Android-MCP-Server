@@ -219,7 +219,7 @@ private fun Dashboard() {
 
         if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(4.dp))
-        Text("أدوات MCP المتاحة", style = MaterialTheme.typography.titleMedium)
+        NetworkLaboratory()\n\n        Text("أدوات MCP المتاحة", style = MaterialTheme.typography.titleMedium)
         Text("• device_info — معلومات الهاتف وإصدار Android")
         Text("• battery_status — مستوى البطارية وحالة الشحن")
         Text("• network_status — حالة الاتصال ونوع الشبكة")
