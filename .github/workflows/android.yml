@@ -1,9 +1,9 @@
 name: Android CI
-# Cloudflare ARM64 engine supports automatic Quick Tunnels; downloaded, digest-verified and packaged at build time.
+# Build the Android app and package a digest-verified ARM64 cloudflared executable.
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "feature/**" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -31,17 +31,23 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p app/src/main/jniLibs/arm64-v8a
-          curl -fsSL https://api.github.com/repos/cloudflare/cloudflared/releases/latest -o /tmp/cloudflared-release.json
-          URL="$(jq -r '.assets[] | select(.name == "cloudflared-linux-arm64") | .browser_download_url' /tmp/cloudflared-release.json)"
-          DIGEST="$(jq -r '.assets[] | select(.name == "cloudflared-linux-arm64") | .digest' /tmp/cloudflared-release.json)"
-          test -n "$URL" && test "$URL" != "null"
-          test "$DIGEST" != "null" && [[ "$DIGEST" == sha256:* ]]
-          curl -fL "$URL" -o /tmp/cloudflared-linux-arm64
-          echo "${DIGEST#sha256:}  /tmp/cloudflared-linux-arm64" | sha256sum -c -
+          RELEASE_URL="https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$RELEASE_URL" -o /tmp/cloudflared-release.json
+          # Use the release asset URL directly; the API asset endpoint may reject anonymous binary downloads.
+          ASSET_ID="$(jq -er '.assets[] | select(.name == "cloudflared-linux-arm64") | .id' /tmp/cloudflared-release.json)"
+          DIGEST="$(jq -er '.assets[] | select(.name == "cloudflared-linux-arm64") | .digest' /tmp/cloudflared-release.json)"
+          [[ "$DIGEST" == sha256:* ]]
+          ASSET_URL="$(jq -er '.assets[] | select(.name == "cloudflared-linux-arm64") | .browser_download_url' /tmp/cloudflared-release.json)"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            "$ASSET_URL" -o /tmp/cloudflared-linux-arm64
+          echo "${DIGEST#sha256:}  /tmp/cloudflared-linux-arm64" | sha256sum --check -
           python3 - <<'PY'
+          import struct
           from pathlib import Path
           p = Path("/tmp/cloudflared-linux-arm64")
           data = p.read_bytes()
+          if data[:4] != b"\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
+              raise SystemExit("Downloaded cloudflared asset is not ELF64 AArch64")
           old = b"/etc/resolv.conf"
           new = b"//proc/self/fd/0"
           if len(old) != len(new):
@@ -52,16 +58,16 @@ jobs:
           data = data.replace(old, new)
           out = Path("app/src/main/jniLibs/arm64-v8a/libcloudflared.so")
           out.write_bytes(data)
-          print(f"Prepared ARM64 Cloudflare engine; patched {count} resolver path(s)")
+          print(f"Prepared verified ARM64 Cloudflare engine; patched {count} resolver path(s)")
           PY
           file app/src/main/jniLibs/arm64-v8a/libcloudflared.so
-      - name: Verify Cloudflare engine is ARM64
+      - name: Verify packaged Cloudflare engine
         run: |
           python3 - <<'PY'
           import struct
           from pathlib import Path
           data = Path("app/src/main/jniLibs/arm64-v8a/libcloudflared.so").read_bytes()
-          if data[:4] != b"\\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
+          if data[:4] != b"\x7fELF" or data[4] != 2 or struct.unpack("<H", data[18:20])[0] != 183:
               raise SystemExit("Cloudflare engine is not a 64-bit AArch64 ELF")
           print("Verified Cloudflare engine: ELF64 AArch64")
           PY
