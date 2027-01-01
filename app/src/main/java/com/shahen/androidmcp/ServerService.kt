@@ -20,6 +20,7 @@ class ServerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                DiagnosticsManager.record(this, "INFO", "MCP server stop requested")
                 mcpServer?.stop()
                 mcpServer = null
                 setState(false, "")
@@ -37,6 +38,7 @@ class ServerService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
                 try {
                     if (mcpServer == null) {
+                        DiagnosticsManager.record(this, "INFO", "MCP server startup requested on port ${prefs.getInt(KEY_PORT, 8765)}")
                         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
                         val port = prefs.getInt(KEY_PORT, 8765)
                         val token = TokenStore(this).getOrCreate()
@@ -44,6 +46,7 @@ class ServerService : Service() {
                     }
                     setState(true, "")
                 } catch (e: Exception) {
+                    DiagnosticsManager.record(this, "ERROR", "MCP server startup failure: ${e.stackTraceToString()}")
                     mcpServer?.stop()
                     mcpServer = null
                     setState(false, e.message ?: "تعذر تشغيل الخادم")
