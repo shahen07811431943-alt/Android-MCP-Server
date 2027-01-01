@@ -81,6 +81,7 @@ class CloudflareTunnelService : Service() {
             child.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     Log.i(TAG, line)
+                    DiagnosticsManager.record(this, if (line.contains("error", true) || line.contains("failed", true)) "ERROR" else "INFO", "cloudflared: $line")
                     val quickUrl = QUICK_URL.find(line)?.value
                     if (quick && quickUrl != null) {
                         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -112,6 +113,7 @@ class CloudflareTunnelService : Service() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Tunnel failure", e)
+            DiagnosticsManager.record(this, "ERROR", "Tunnel failure: ${e.stackTraceToString()}")
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putBoolean(KEY_TUNNEL_RUNNING, false)
                 .putString(KEY_PUBLIC_URL, "")
