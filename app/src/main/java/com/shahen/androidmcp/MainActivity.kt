@@ -43,6 +43,7 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagnosticsManager.install(applicationContext)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -105,6 +106,23 @@ private fun Dashboard() {
     ) {
         Text("Android MCP Server", style = MaterialTheme.typography.headlineMedium)
         Text("خادم MCP واتصال HTTPS تلقائي")
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("التشخيص الذكي", style = MaterialTheme.typography.titleLarge)
+                Text("يفحص حالة الخادم والنفق والاتصال والمكتبات وسجل الأعطال المحفوظ.")
+                Button(onClick = {
+                    val report = DiagnosticsManager.createFullReport(context)
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Android MCP Server - Full Diagnostics")
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    context.startActivity(Intent.createChooser(share, "إرسال تقرير التشخيص"))
+                }, modifier = Modifier.fillMaxWidth()) { Text("إنشاء التقرير الكامل ومشاركته") }
+                Text("اضغط مرة واحدة، ثم اختر ChatGPT أو البريد أو الحفظ لإرسال التقرير.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
 
         Card(colors = CardDefaults.cardColors(containerColor = if (running) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
