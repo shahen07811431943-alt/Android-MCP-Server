@@ -56,10 +56,7 @@ object DiagnosticsManager {
         add("Generated at", timestamp())
         add("App package", app.packageName)
         add("App version", versionName(app))
-        add("Version code", runCatching {
-            if (Build.VERSION.SDK_INT >= 28) pm.getPackageInfo(app.packageName, 0).longVersionCode
-            else @Suppress("DEPRECATION") pm.getPackageInfo(app.packageName, 0).versionCode
-        }.getOrNull())
+        add("Version code", runCatching { pm.getPackageInfo(app.packageName, 0).longVersionCode }.getOrNull())
         add("Android", "${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
         add("Device", "${Build.MANUFACTURER} ${Build.MODEL}")
         add("ABI", Build.SUPPORTED_ABIS.joinToString())
@@ -76,7 +73,15 @@ object DiagnosticsManager {
         }
         add("MCP service stored state", prefs.getBoolean(ServerService.KEY_RUNNING, false))
         add("MCP last stored error", prefs.getString(ServerService.KEY_ERROR, null)?.take(1000)?.ifBlank { "none" })
-        add("MCP configured port", prefs.getInt(ServerService.KEY_PORT, 8765))
+        val configuredPort = prefs.getInt(ServerService.KEY_PORT, 8765)
+        add("MCP configured port", configuredPort)
+        val localTcp = runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", configuredPort), 500)
+                true
+            }
+        }.getOrDefault(false)
+        add("MCP loopback TCP probe", if (localTcp) "PASS" else "FAIL — no listener accepted TCP connection")
         add("Tunnel stored state", prefs.getBoolean(CloudflareTunnelService.KEY_TUNNEL_RUNNING, false))
         add("Tunnel last stored error", prefs.getString(CloudflareTunnelService.KEY_TUNNEL_ERROR, null)?.take(2000)?.ifBlank { "none" })
         add("Tunnel URL present", !prefs.getString(CloudflareTunnelService.KEY_PUBLIC_URL, "").isNullOrBlank())
